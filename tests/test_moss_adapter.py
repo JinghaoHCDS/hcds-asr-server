@@ -11,55 +11,33 @@ from asr_server.errors import AsrError
 from asr_server.registry import MODEL_SOURCES, MOSS_MODEL_ID
 
 
-class FakeWorker:
-    def is_alive(self) -> bool:
-        return True
-
-
-class FakeConnection:
+class FakeTransport:
     def __init__(self) -> None:
         self.sent: list[dict[str, object]] = []
 
-    def send(self, payload: dict[str, object]) -> None:
-        self.sent.append(payload)
-
-    def recv(self) -> dict[str, object]:
-        request = self.sent[-1]
+    def request(self, op: str, *, timeout_seconds: float, **payload: object) -> object:
+        self.sent.append({"op": op, **payload})
         return {
-            "id": request["id"],
-            "ok": True,
-            "result": {
-                "text": "worker text",
-                "duration": 1.25,
-                "language": "auto",
-                "warnings": [],
-                "segments": [
-                    {
-                        "start": 0.1,
-                        "end": 0.6,
-                        "speaker": "S01",
-                        "text": "worker text",
-                    }
-                ],
-                "timings": {
-                    "total_ms": 10.0,
-                    "load_ms": 0.0,
-                    "decode_ms": 1.0,
-                    "inference_ms": 8.0,
-                    "postprocess_ms": 1.0,
-                },
+            "text": "worker text",
+            "duration": 1.25,
+            "language": "auto",
+            "warnings": [],
+            "segments": [
+                {
+                    "start": 0.1,
+                    "end": 0.6,
+                    "speaker": "S01",
+                    "text": "worker text",
+                }
+            ],
+            "timings": {
+                "total_ms": 10.0,
+                "load_ms": 0.0,
+                "decode_ms": 1.0,
+                "inference_ms": 8.0,
+                "postprocess_ms": 1.0,
             },
         }
-
-
-class FakeTransport:
-    def __init__(self, conn: FakeConnection) -> None:
-        self.conn = conn
-
-    def request(self, op: str, *, timeout_seconds: float, **payload: object) -> object:
-        del timeout_seconds
-        self.conn.send({"id": len(self.conn.sent) + 1, "op": op, **payload})
-        return self.conn.recv()["result"]
 
 
 
@@ -286,8 +264,8 @@ async def test_moss_load_rejects_unsupported_dtype(monkeypatch: pytest.MonkeyPat
 
 async def test_moss_adapter_transcribe_uses_worker_protocol() -> None:
     adapter = MossTranscribeDiarizeAdapter("moss-transcribe-diarize-0.9b")
-    conn = FakeConnection()
-    adapter._transport = FakeTransport(conn)  # type: ignore[assignment]
+    transport = FakeTransport()
+    adapter._transport = transport  # type: ignore[assignment]
 
     result = await adapter.transcribe(
         b"audio",
@@ -301,9 +279,8 @@ async def test_moss_adapter_transcribe_uses_worker_protocol() -> None:
     assert result.text == "worker text"
     assert result.timings.inference_ms == 8.0
     assert result.segments[0].speaker == "S01"
-    assert conn.sent == [
+    assert transport.sent == [
         {
-            "id": 1,
             "op": "transcribe",
             "audio": b"audio",
             "language": "zh",

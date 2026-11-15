@@ -239,27 +239,24 @@ def install_workbench(app: FastAPI, settings: Settings) -> WorkbenchService:
         deleted = await service.delete(user["id"], job_id)
         return Response(status_code=204 if deleted else 202)
 
-    @router.get("/jobs/{job_id}/audio")
-    async def audio(job_id: str, user: User) -> FileResponse:
-        path = await service.acquire_playback(user["id"], job_id)
+    async def playback(job_id: str, user_id: str, *, video: bool = False) -> FileResponse:
+        path = await service.acquire_playback(user_id, job_id, video=video)
         class PlaybackResponse(FileResponse):
             async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
                 try:
                     await super().__call__(scope, receive, send)
                 finally:
                     await service.release_playback(job_id)
-        return PlaybackResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+        return PlaybackResponse(path, media_type="video/mp4" if video else "audio/mpeg",
+                                headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+    @router.get("/jobs/{job_id}/audio")
+    async def audio(job_id: str, user: User) -> FileResponse:
+        return await playback(job_id, user["id"])
 
     @router.get("/jobs/{job_id}/video")
     async def video(job_id: str, user: User) -> FileResponse:
-        path = await service.acquire_playback(user["id"], job_id, video=True)
-        class VideoResponse(FileResponse):
-            async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-                try:
-                    await super().__call__(scope, receive, send)
-                finally:
-                    await service.release_playback(job_id)
-        return VideoResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+        return await playback(job_id, user["id"], video=True)
 
     @router.post("/jobs/{job_id}/video/retry", status_code=202)
     async def retry_video(job_id: str, user: User) -> dict[str, Any]:
@@ -302,10 +299,10 @@ def install_workbench(app: FastAPI, settings: Settings) -> WorkbenchService:
         else:
             result = await service.store.run(service.store.version, job_id, version) if version is not None else task["result"]
         from asr_server.workbench.speakers import dialogue_markdown, speaker_view
-        result = speaker_view(result)
         if format == "md":
             text, media_type = await service.store.run(dialogue_markdown, result, task["filename"]), "text/markdown"
         else:
+            result = await service.store.run(speaker_view, result)
             text, media_type = await service.store.run(export_result, result, format,
             segment_timestamps=definition.capabilities.segment_timestamps)
         filename = quote(f"{task['filename']}.v{result['version']}.{format}")

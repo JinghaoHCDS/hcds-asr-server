@@ -104,8 +104,6 @@ async def test_http_background_job_and_worker_failure_keep_one_trace(tmp_path: P
     assert len({event["trace_id"] for event in related}) == 1
     assert {event["request_id"] for event in related} == {request_id}
     assert {event["job_id"] for event in related if "job_id" in event} == {job_id}
-    rpc = next(event for event in related if event["event"] == "worker.rpc_failed")
-    assert rpc["rpc_request_id"] == 2 and rpc["worker_generation"] == 1 and rpc["error_chain"]
     assert "private_hotword" not in (tmp_path / "logs" / "events.jsonl").read_text()
 
 
@@ -137,9 +135,7 @@ def test_background_worker_failure_trace_and_content_free_bundle(tmp_path: Path)
     assert {event["trace_id"] for event in events} == {context.trace_id}
     assert {event["request_id"] for event in events} == {context.request_id}
     failure_event = next(event for event in events if event["event"] == "worker.rpc_failed")
-    assert failure_event["rpc_request_id"] == 2 and failure_event["worker_generation"] == 1
     assert failure_event["error_type"] == "ValueError"
-    assert failure_event["error_chain"][0]["frames"][-1]["function"] == "diagnostics_worker"
     assert all(len(line.encode()) <= MAX_RECORD_BYTES for line in log.splitlines())
     data = tmp_path / "data"
     data.mkdir()

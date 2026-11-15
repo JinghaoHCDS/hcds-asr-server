@@ -296,7 +296,7 @@ class Harness:
             await self.request(other, "DELETE", "/api/jobs/" + job_id, expected=404, label="owner-delete-isolation")
         await self.request(client, "GET", "/v1/jobs/" + job_id, expected=404, label="legacy-isolation")
         root = app.state.workbench.job_dir(job_id)
-        checkpoint_count = len(list((root / "checkpoints").glob("chunk-*.json")))
+        checkpoint_count = len(list((root / "checkpoints").rglob("chunk-*.json")))
         await self.request(client, "DELETE", "/api/jobs/" + job_id, expected=204, label="delete")
         await self.request(client, "GET", "/api/jobs/" + job_id, expected=404, label="deleted-missing")
         require(not root.exists(), "deleted_assets_remain")
@@ -418,16 +418,21 @@ class Harness:
         require(job["status"] == "queued", "inflight_job_did_not_preserve_queued_intent", status=job["status"])
         total = job.get("progress", {}).get("total_chunks", 0)
         root = app.state.workbench.job_dir(job_id)
-        checkpoints = sorted((root / "checkpoints").glob("chunk-*.json"))
+        checkpoints = sorted((root / "checkpoints").rglob("chunk-*.json"))
         require(checkpoints and int(total) > len(checkpoints), "restart_requires_remaining_chunks", total=total, saved=len(checkpoints))
-        saved = {path.name: {"sha256": digest(path), "text": json.loads(path.read_text())["result"]["text"]} for path in checkpoints}
-        asset = root / "audio.wav"
+        saved = {path.relative_to(root / "checkpoints").as_posix(): {
+            "sha256": digest(path), "text": json.loads(path.read_text())["result"]["text"]} for path in checkpoints}
+        asset = root / "audio.mp3"
+        audio_identity = root / "checkpoints" / "audio-identity.json"
+        require(asset.is_file() and audio_identity.is_file(), "restart_audio_identity_missing")
+        require(not (root / "operation").exists(), "operation_pcm_remained_after_pause")
         stat = asset.stat()
         before_events = await self.events_for(job_id)
         return {"model": model, "durable_job_id": job_id, "volatile_job_id": None,
                 "fixture": "normal service shutdown after checkpoint commit; local deterministic boundary hook",
                 "checkpoint_resume_tested": True, "planned_chunks": total, "saved_checkpoints": saved,
                 "asset_before": {"sha256": digest(asset), "inode": stat.st_ino, "mtime_ns": stat.st_mtime_ns, "bytes": stat.st_size},
+                "audio_identity_sha256": digest(audio_identity),
                 "events_before": before_events, "unload_before_restart": await self.unload(app, client, model)}
 
     async def events_for(self, job_id: str) -> dict[str, int]:
@@ -458,21 +463,24 @@ class Harness:
                   "snapshot": runtime_snapshot(app), "unload": await self.unload(app, client, prepared["model"])}
         if prepared.get("checkpoint_resume_tested"):
             root = app.state.workbench.job_dir(prepared["durable_job_id"])
-            asset = root / "audio.wav"
+            asset = root / "audio.mp3"
             stat = asset.stat()
             asset_after = {"sha256": digest(asset), "inode": stat.st_ino, "mtime_ns": stat.st_mtime_ns, "bytes": stat.st_size}
-            require(asset_after == prepared["asset_before"], "normalized_asset_was_rewritten_on_resume")
+            require(asset_after == prepared["asset_before"], "retained_mp3_was_rewritten_on_resume")
+            require(digest(root / "checkpoints" / "audio-identity.json") == prepared["audio_identity_sha256"],
+                    "pcm_identity_changed_on_resume")
+            require(not (root / "operation").exists(), "operation_pcm_remained_after_resume")
             chunks = {int(chunk["index"]): chunk["text"] for chunk in job["result"]["chunks"]}
             for name, saved in prepared["saved_checkpoints"].items():
                 require(digest(root / "checkpoints" / name) == saved["sha256"], "saved_checkpoint_was_rewritten", checkpoint=name)
-                index = int(name.removeprefix("chunk-").removesuffix(".json"))
+                index = int(Path(name).stem.removeprefix("chunk-"))
                 require(chunks.get(index) == saved["text"], "saved_chunk_text_was_lost", chunk=index)
             events = await self.events_for(prepared["durable_job_id"])
             before = prepared["events_before"]
             hits = events.get("quality.checkpoint_hit", 0) - before.get("quality.checkpoint_hit", 0)
             decodes = events.get("media.normalized", 0) - before.get("media.normalized", 0)
             require(hits >= len(prepared["saved_checkpoints"]), "checkpoint_hit_not_observed", hits=hits)
-            require(decodes == 0, "audio_was_normalized_again_on_resume", decodes=decodes)
+            require(decodes == 1, "resume_did_not_rebuild_one_operation_pcm", decodes=decodes)
             result.update(asset_after=asset_after, checkpoint_hits_after_restart=hits,
                           normalized_again_after_restart=decodes, saved_chunk_text_preserved=True, events_after=events)
         await self.request(client, "DELETE", "/api/jobs/" + prepared["durable_job_id"], expected=204, label="restart-delete")

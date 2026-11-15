@@ -50,47 +50,25 @@ class RecordingModel:
         return [TextResult()]
 
 
-class FakeWorker:
-    def is_alive(self) -> bool:
-        return True
-
-
-class FakeConnection:
+class FakeTransport:
     def __init__(self) -> None:
         self.sent: list[dict[str, object]] = []
 
-    def send(self, payload: dict[str, object]) -> None:
-        self.sent.append(payload)
-
-    def recv(self) -> dict[str, object]:
-        request = self.sent[-1]
+    def request(self, op: str, *, timeout_seconds: float, **payload: object) -> object:
+        self.sent.append({"op": op, **payload})
         return {
-            "id": request["id"],
-            "ok": True,
-            "result": {
-                "text": "worker text",
-                "duration": 1.25,
-                "language": "en",
-                "warnings": ["from_worker"],
-                "timings": {
-                    "total_ms": 10.0,
-                    "load_ms": 0.0,
-                    "decode_ms": 1.0,
-                    "inference_ms": 8.0,
-                    "postprocess_ms": 1.0,
-                },
+            "text": "worker text",
+            "duration": 1.25,
+            "language": "en",
+            "warnings": ["from_worker"],
+            "timings": {
+                "total_ms": 10.0,
+                "load_ms": 0.0,
+                "decode_ms": 1.0,
+                "inference_ms": 8.0,
+                "postprocess_ms": 1.0,
             },
         }
-
-
-class FakeTransport:
-    def __init__(self, conn: FakeConnection) -> None:
-        self.conn = conn
-
-    def request(self, op: str, *, timeout_seconds: float, **payload: object) -> object:
-        del timeout_seconds
-        self.conn.send({"id": len(self.conn.sent) + 1, "op": op, **payload})
-        return self.conn.recv()["result"]
 
 
 class CleanupModel:
@@ -224,7 +202,6 @@ async def test_qwen_load_uses_hf_native_transformers_without_qwen_asr(monkeypatc
         "role": "system",
         "content": [{"type": "text", "text": "domain terms"}],
     }
-    assert "qwen_auto_language_uses_chat_template_generation_prompt" in result.warnings
     assert ("processor_repo", repo) in calls
     assert ("model_repo", repo) in calls
     assert ("processor_revision", revision) in calls
@@ -442,34 +419,10 @@ async def test_qwen_transcribe_uses_inference_mode_when_torch_is_available(
     assert calls == ["enter_inference_mode", "transcribe", "exit_inference_mode"]
 
 
-async def test_qwen_transcribe_falls_back_without_torch(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-
-    def fake_import_module(name: str) -> Any:
-        assert name == "torch"
-        raise ModuleNotFoundError(name)
-
-    monkeypatch.setattr("asr_server.adapters.qwen.importlib.import_module", fake_import_module)
-    adapter = _QwenWorkerBackend("qwen3-asr-0.6b")
-    adapter._model = RecordingModel(calls)
-
-    result = await adapter.transcribe(
-        b"audio",
-        model_id="qwen3-asr-0.6b",
-        backend="transformers",
-        language="auto",
-        context="",
-        max_new_tokens=None,
-    )
-
-    assert result.text == "ok"
-    assert calls == ["transcribe"]
-
-
 async def test_qwen_adapter_transcribe_uses_worker_protocol() -> None:
     adapter = QwenAsrAdapter("qwen3-asr-0.6b")
-    conn = FakeConnection()
-    adapter._transport = FakeTransport(conn)  # type: ignore[assignment]
+    transport = FakeTransport()
+    adapter._transport = transport  # type: ignore[assignment]
 
     result = await adapter.transcribe(
         b"audio",
@@ -482,9 +435,8 @@ async def test_qwen_adapter_transcribe_uses_worker_protocol() -> None:
 
     assert result.text == "worker text"
     assert result.timings.inference_ms == 8.0
-    assert conn.sent == [
+    assert transport.sent == [
         {
-            "id": 1,
             "op": "transcribe",
             "audio": b"audio",
             "language": "auto",
@@ -499,8 +451,8 @@ async def test_qwen_worker_protocol_sends_path_descriptor_not_audio_bytes(tmp_pa
     audio_path = tmp_path / "normalized.wav"
     audio_path.write_bytes(b"wav")
     adapter = QwenAsrAdapter("qwen3-asr-0.6b")
-    conn = FakeConnection()
-    adapter._transport = FakeTransport(conn)  # type: ignore[assignment]
+    transport = FakeTransport()
+    adapter._transport = transport  # type: ignore[assignment]
 
     await adapter.transcribe(
         AudioPath(audio_path, start=1.0, end=2.0),
@@ -511,7 +463,7 @@ async def test_qwen_worker_protocol_sends_path_descriptor_not_audio_bytes(tmp_pa
         max_new_tokens=128,
     )
 
-    assert isinstance(conn.sent[0]["audio"], AudioPath)
+    assert isinstance(transport.sent[0]["audio"], AudioPath)
 
 
 @pytest.mark.parametrize("failure", [None, "model_close", "cuda_synchronize"])

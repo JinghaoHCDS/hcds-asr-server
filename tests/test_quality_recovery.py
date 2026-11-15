@@ -266,14 +266,14 @@ async def test_canonical_text_alignment_failure_preserves_raw_and_only_realigns(
         await manager.shutdown()
 
 
-@pytest.mark.parametrize(("completed", "total"), [(36, 73), (19, 119)])
 @pytest.mark.asyncio
-async def test_head_v14_legacy_prefix_is_immutable_and_only_new_language_action_is_available(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, completed: int, total: int) -> None:
+async def test_v14_legacy_prefix_is_immutable_and_only_new_language_action_is_available(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from asr_server.adapters.qwen import ALIGNER_REVISION
     from asr_server.audio.assets import NORMALIZATION_VERSION, NormalizedAudioAsset
     from asr_server.quality import PROFILE_VERSION
     from asr_server.quality.checkpoints import fingerprint
     from asr_server.quality.speech_evidence import detector_identity
+    completed, total = 3, 10
     windows = [QualityChunk(i, i * 10, (i + 1) * 10, i * 10, (i + 1) * 10) for i in range(total)]
     monkeypatch.setattr("asr_server.quality.pipeline.plan_quality_chunks", lambda *_a, **_kw: (windows, total * 10))
     class Adapter(RecordingAdapter):
@@ -297,7 +297,7 @@ async def test_head_v14_legacy_prefix_is_immutable_and_only_new_language_action_
     definition = manager.runtime_for(parameters.model).definition
     frozen_request = asdict(parameters)
     frozen_request.pop("idempotency_key", None)
-    # Exact HEAD quality_v1.4 identity and {result,reviews,extra_seconds}
+    # Original quality_v1.4 identity and {result,reviews,extra_seconds}
     # checkpoint shape, without new policy metadata.
     identity = fingerprint({"audio": file_digest(source), "profile": PROFILE_VERSION,
         "execution_identity": definition.identity(), "normalization_version": NORMALIZATION_VERSION,

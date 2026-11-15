@@ -273,19 +273,13 @@ def test_bundled_deployment_address_wins_over_old_machine_default(
         skill.resolve_base_url(None)
 
 
-@pytest.mark.parametrize("content", ['{"base_url":', '[]', '{"base_url":null}', '{"base_url":"file:///audio"}'])
-def test_invalid_config_fails_only_when_run_needs_it(skill: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str) -> None:
+def test_invalid_config_fails_only_when_run_needs_it(skill: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = tmp_path / "config.json"
-    config.write_text(content)
+    config.write_text('{"base_url":')
     monkeypatch.setattr(skill, "DEFAULT_CONFIG", config)
     monkeypatch.delenv("ASR_BASE_URL", raising=False)
     with pytest.raises(ValueError, match="ASR client config|ASR base_url"):
         skill.resolve_base_url(None)
-    for arguments in (["status", "--batch", "batch_1"], ["resume", "batch_1"], ["cancel", "batch_1"]):
-        assert skill.parser().parse_args(arguments).batch_id == "batch_1"
-    with pytest.raises(SystemExit) as outcome:
-        skill.parser().parse_args(["run", "--help"])
-    assert outcome.value.code == 0
     db_path = tmp_path / "existing.sqlite"
     with skill.open_db(db_path) as db:
         db.execute("INSERT INTO batches (id, created_at, source_dir, output_dir, base_url, model, language, cancelled) VALUES ('old', 'date', 'source', 'output', 'http://old', 'qwen', 'auto', 1)")

@@ -17,7 +17,6 @@ def test_context_normalizes_deduplicates_and_preserves_product_names() -> None:
     assert "Qwen3-ASR" in prepared.prompt
     assert "Hugging Face" in prepared.prompt
     assert "CUDA" in prepared.prompt
-    assert "do not invent listed terms" in prepared.prompt
     assert "\x00" not in prepared.prompt
 
 

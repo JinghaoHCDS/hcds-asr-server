@@ -110,8 +110,9 @@ def _manifest(tmp_path: Path, count: int) -> Path:
     return path
 
 
-def test_batch_of_300_is_rate_limited_paired_and_resumable(tmp_path: Path) -> None:
-    manifest = _manifest(tmp_path, 300)
+def test_batch_preserves_item_pairing_and_resumes_without_resubmitting(tmp_path: Path) -> None:
+    item_count = 9  # More than one submission wave at max_in_flight=7.
+    manifest = _manifest(tmp_path, item_count)
     output = tmp_path / "output"
     gateway = FakeGateway()
 
@@ -123,7 +124,7 @@ def test_batch_of_300_is_rate_limited_paired_and_resumable(tmp_path: Path) -> No
         poll_seconds=0,
     ).run()
 
-    assert len(gateway.submissions) == 300
+    assert len(gateway.submissions) == item_count
     assert all(item["status"] == "completed" for item in state["items"])
     for path, fields, _job_id in gateway.submissions:
         index = int(path.stem.split("-")[1])
@@ -131,7 +132,7 @@ def test_batch_of_300_is_rate_limited_paired_and_resumable(tmp_path: Path) -> No
         assert json.loads(fields["hotwords"]) == [f"TERM-{index}"]
         expected_model = "qwen3-asr-1.7b" if index % 2 == 0 else "moss-transcribe-diarize-0.9b"
         assert fields["model"] == expected_model
-    assert len(list((output / "items").glob("*/transcript.json"))) == 300
+    assert len(list((output / "items").glob("*/transcript.json"))) == item_count
     assert (output / "index.md").is_file()
 
     resumed_gateway = FakeGateway()

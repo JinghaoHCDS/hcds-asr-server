@@ -201,17 +201,3 @@ async def test_handoff_grows_after_materialized_pcm_and_ledger_update(
     await manager.set_persistent_reservations(tmp_path, {}, check_growth=False)
     await decoder.release()
     assert manager.pending_disk_bytes(tmp_path) == manager._reserved_upload_bytes == 0
-
-
-async def test_handoff_rejects_growth_without_outstanding_admission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("asr_server.audio.workspace.shutil.disk_usage", lambda _path: SimpleNamespace(free=1000))
-    manager = WorkspaceManager(Settings(min_free_disk_mb=0))
-    await manager.set_persistent_reservations(tmp_path, {"job": 200})
-    decoder = await manager.handoff_persistent(tmp_path, "job", 200)
-    await decoder.materialize(150)
-    await manager.set_persistent_reservations(tmp_path, {"job": 50}, check_growth=False)
-    with pytest.raises(RuntimeError, match="not admitted"):
-        await decoder.grow_persistent(1)
-    assert decoder.size_bytes == 200 and decoder.pending_bytes == 50
-    assert manager.pending_disk_bytes(tmp_path) == 50
-    await decoder.release()

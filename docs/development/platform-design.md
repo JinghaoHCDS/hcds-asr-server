@@ -32,4 +32,4 @@ SQLite 采用有界 executor 执行完整 repository 操作，密码计算单独
 
 JSONL 关联 HTTP、任务、chunk、worker 和阶段耗时，默认排除自由文本、正文和凭据；日志有字节、队列、保留期及文件权限边界。未知异常只保留类型和有限栈位置。诊断入口见[诊断指南](../guides/asr-diagnostics.md)。
 
-性能优化不能靠减小显式生成预算、丢弃输入区间、跳过必要对齐或关闭质量复核获得。CPU／mock 验证资源、调度和协议；真实 CUDA、吞吐、显存释放与质量另行验收。[测试指南](testing.md)保留原用例的合并／替代证据；未完成工作见 [roadmap](roadmap.md)。
+性能优化不能靠减小显式生成预算、丢弃输入区间、跳过必要对齐或关闭质量复核获得。CPU／mock 验证资源、调度和协议；真实 CUDA、吞吐、显存释放与质量另行验收。[平台验收](../validation/2026-10-25-platform.md#原用例到替代证据)保留原用例的合并／替代证据，当前检查见[测试指南](testing.md)；未完成工作见 [roadmap](roadmap.md)。

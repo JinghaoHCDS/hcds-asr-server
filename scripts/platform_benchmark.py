@@ -11,7 +11,6 @@ import gc
 import hashlib
 import importlib
 import json
-import logging
 import math
 import os
 import platform
@@ -24,7 +23,6 @@ import time
 import wave
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 
 def statistics_ms(samples: list[float]) -> dict[str, object]:
@@ -135,44 +133,13 @@ async def decode_benchmark(scratch: Path, repeats: int) -> list[dict[str, object
     return results
 
 
-def log_benchmark(scratch: Path, repeats: int) -> dict[str, object]:
-    try:
-        observation = importlib.import_module("asr_server.observability")
-    except ModuleNotFoundError:
-        return {"available": False, "reason": "application JSONL events absent from baseline"}
-    count = 10_000
-    results: dict[str, Any] = {}
-    for level in ("CRITICAL", "INFO"):
-        samples: list[float] = []
-        flush_samples: list[float] = []
-        dropped: list[int] = []
-        for index in range(repeats):
-            runtime = observation.configure_logging(level=level, log_dir=scratch / f"log-{level}-{index}")
-            context = observation.ExecutionContext.new(job_id="job_benchmark", model_id="synthetic")
-            with observation.bind_context(context):
-                started = time.perf_counter()
-                for chunk in range(count):
-                    observation.emit("chunk.completed", chunk_index=chunk, duration_ms=10)
-                samples.append((time.perf_counter() - started) * 1000)
-                dropped.append(observation.log_stats()["dropped_count"])
-                runtime.close()
-                flush_samples.append((time.perf_counter() - started) * 1000)
-        results[level] = {**statistics_ms(samples), "emit_and_flush_ms": flush_samples, "dropped_count": dropped}
-    disabled = results["CRITICAL"]["median_ms"]
-    info = results["INFO"]["median_ms"]
-    return {"available": True, "event_count": count, "queue_capacity": 4096,
-            "workload": "event-only saturated producer microbenchmark; not transcription wall-clock overhead",
-            "modes": results, "producer_overhead_percent": (info / disabled - 1) * 100,
-            "extra_microseconds_per_event": (info - disabled) * 1000 / count}
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--scratch", type=Path, required=True, help="new temporary directory, removed after measurement")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=3)
-    parser.add_argument("--scenario", choices=("all", "query", "decode", "logs"), default="all")
+    parser.add_argument("--scenario", choices=("all", "query", "decode"), default="all")
     args = parser.parse_args()
     if args.repeats < 3:
         parser.error("at least three repeats are required")
@@ -199,8 +166,6 @@ def main() -> None:
         if args.scenario in {"all", "decode"}:
             metrics["ffmpeg"] = subprocess.run(["ffmpeg", "-version"], check=True, capture_output=True, text=True).stdout.splitlines()[0]
             metrics["decode"] = asyncio.run(decode_benchmark(args.scratch, args.repeats))
-        if args.scenario in {"all", "logs"}:
-            metrics["logs"] = log_benchmark(args.scratch, args.repeats)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("x") as stream:
             json.dump(metrics, stream, ensure_ascii=False, indent=2)

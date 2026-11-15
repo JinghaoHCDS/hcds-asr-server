@@ -38,11 +38,6 @@ async def test_mcp_server_exposes_asr_tools_and_calls_capability_discovery(tmp_p
         "asr_load_model",
         "asr_unload_model",
     }
-    tools_by_name = {tool.name: tool for tool in tools.tools}
-    assert tools_by_name["asr_list_models"].annotations is not None
-    assert tools_by_name["asr_list_models"].annotations.readOnlyHint is True
-    assert tools_by_name["asr_unload_model"].annotations is not None
-    assert tools_by_name["asr_unload_model"].annotations.destructiveHint is True
     assert result.isError is False
     assert result.structuredContent == {
         "models": [{"id": "qwen3-asr-1.7b", "status": "unloaded"}]

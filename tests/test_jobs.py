@@ -91,38 +91,22 @@ async def test_create_job_returns_accepted_and_status_url(client: AsyncClient) -
     assert completed_result["text"]
     assert completed_result["model"] == "qwen3-asr-1.7b"
     assert completed_progress["percent"] == 100.0
+    compact = await client.get(f"/v1/jobs/{body['id']}")
+    assert compact.status_code == 200 and "result" not in compact.json()
 
 
-async def test_job_status_is_compact_by_default_and_full_is_explicit(client: AsyncClient) -> None:
-    created = await create_job(client)
-    await wait_for_status(client, str(created["id"]), {"completed"})
-
-    compact = await client.get(f"/v1/jobs/{created['id']}")
-    full = await client.get(f"/v1/jobs/{created['id']}", params={"detail": "full"})
-
-    assert compact.status_code == 200
-    assert "result" not in compact.json()
-    assert "result" in full.json()
-
-
-async def test_job_idempotency_deduplicates_submit_timeout_retry(client: AsyncClient) -> None:
+async def test_job_idempotency_reuses_matching_request_and_rejects_changed_audio(client: AsyncClient) -> None:
     fields = {"idempotency_key": "same-material-and-parameters"}
     first = await create_job(client, data=fields)
     second = await create_job(client, data=fields)
 
     assert second["id"] == first["id"]
     assert second["deduplicated"] is True
-
-
-async def test_job_idempotency_rejects_different_audio(client: AsyncClient) -> None:
-    fields = {"idempotency_key": "conflicting-key"}
-    await create_job(client, audio=make_wav(0.1), data=fields)
     response = await client.post(
         "/v1/audio/transcription-jobs",
         files={"file": ("different.wav", make_wav(0.2), "audio/wav")},
         data=fields,
     )
-
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "idempotency_conflict"
 
@@ -145,20 +129,6 @@ async def test_purpose_profiles_select_runtime_capabilities_and_defaults() -> No
     assert podcast_request["purpose"] == "podcast"
     result = cast(dict[str, Any], podcast_full["result"])
     assert result["execution"]["speaker_scope"] == "global"
-
-
-async def test_completed_job_removes_uploaded_temp_files(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    patch_job_tempdir(monkeypatch, tmp_path)
-    app = create_app()
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-        created = await create_job(client)
-        await wait_for_status(client, str(created["id"]), {"completed"})
-
-    assert list(tmp_path.iterdir()) == []
 
 
 async def test_job_manager_start_removes_stale_job_temp_dirs(
@@ -316,63 +286,6 @@ async def test_moss_native_long_form_cancellation_waits_for_model_invocation() -
     assert cancelled["status"] == "cancelled"
 
 
-async def test_job_failure_uses_error_shape(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fail_transcribe(
-        self: MockAsrAdapter,
-        audio: bytes,
-        *,
-        model_id: str,
-        backend: str,
-        language: str,
-        context: str,
-        max_new_tokens: int | None,
-    ) -> TranscriptionResult:
-        del self, audio, model_id, backend, language, context, max_new_tokens
-        raise AsrError(503, "gpu_unavailable", "CUDA out of memory during Qwen ASR", {"phase": "transcribing"})
-
-    monkeypatch.setattr(MockAsrAdapter, "transcribe", fail_transcribe)
-
-    app = create_app()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-        created = await create_job(client)
-        failed = await wait_for_status(client, str(created["id"]), {"failed"})
-
-    assert failed["result"] is None
-    error = cast(dict[str, Any], failed["error"])
-    details = cast(dict[str, Any], error["details"])
-    assert error["code"] == "gpu_unavailable"
-    assert details["phase"] == "transcribing"
-
-
-async def test_failed_job_removes_uploaded_temp_files(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    patch_job_tempdir(monkeypatch, tmp_path)
-
-    async def fail_transcribe(
-        self: MockAsrAdapter,
-        audio: bytes,
-        *,
-        model_id: str,
-        backend: str,
-        language: str,
-        context: str,
-        max_new_tokens: int | None,
-    ) -> TranscriptionResult:
-        del self, audio, model_id, backend, language, context, max_new_tokens
-        raise AsrError(503, "gpu_unavailable", "CUDA out of memory during Qwen ASR", {"phase": "transcribing"})
-
-    monkeypatch.setattr(MockAsrAdapter, "transcribe", fail_transcribe)
-
-    app = create_app()
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-        created = await create_job(client)
-        await wait_for_status(client, str(created["id"]), {"failed"})
-
-    assert list(tmp_path.iterdir()) == []
-
-
 @pytest.mark.parametrize("terminal_status", ["completed", "failed", "cancelled"])
 async def test_running_job_publishes_terminal_state_only_after_workspace_cleanup(
     monkeypatch: pytest.MonkeyPatch,
@@ -457,7 +370,9 @@ async def test_running_job_publishes_terminal_state_only_after_workspace_cleanup
             if terminal_status == "completed":
                 assert terminal.json()["result"]["text"]
             elif terminal_status == "failed":
+                assert terminal.json()["result"] is None
                 assert terminal.json()["error"]["code"] == "gpu_unavailable"
+                assert terminal.json()["error"]["details"]["phase"] == "transcribing"
         finally:
             allow_inference.set()
             allow_cleanup.set()
@@ -558,41 +473,6 @@ async def test_queued_job_cancellation_publishes_terminal_state_only_after_clean
                 await asyncio.wait_for(cancel_task, timeout=5)
             await app.state.job_manager.shutdown()
     assert app.state.workspace_manager._reserved_upload_bytes == 0
-
-
-async def test_queued_job_can_be_cancelled() -> None:
-    app = create_app(adapter_delay_seconds=0.08)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-        first = await create_job(client)
-        second = await create_job(client)
-
-        response = await client.delete(f"/v1/jobs/{second['id']}")
-        assert response.status_code == 200
-        assert response.json()["status"] == "cancelled"
-
-        cancelled = await client.get(f"/v1/jobs/{second['id']}")
-        assert cancelled.json()["status"] == "cancelled"
-        await wait_for_status(client, str(first["id"]), {"completed"})
-
-
-async def test_cancelled_queued_job_removes_uploaded_temp_files(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    patch_job_tempdir(monkeypatch, tmp_path)
-    app = create_app(adapter_delay_seconds=0.08)
-
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-        first = await create_job(client)
-        second = await create_job(client)
-
-        response = await client.delete(f"/v1/jobs/{second['id']}")
-        assert response.status_code == 200
-        assert response.json()["status"] == "cancelled"
-
-        await wait_for_status(client, str(first["id"]), {"completed"})
-
-    assert list(tmp_path.iterdir()) == []
 
 
 async def test_running_job_cancel_waits_for_chunk_boundary() -> None:

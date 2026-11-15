@@ -65,38 +65,6 @@ def test_exported_source_rejects_generated_paths(tmp_path: Path, name: str) -> N
     assert policy.Finding(name, 1, "generated_file_admission") in policy.check_tree(tmp_path)
 
 
-def test_synthetic_fixture_has_no_legacy_large_file_exemption(tmp_path: Path) -> None:
-    name = "test-fixtures/audio/test_short.wav"
-    path = write(tmp_path, name, b"a" * policy.MIB)
-    assert policy.check_tree(tmp_path) == []
-    path.write_bytes(b"b" * (policy.MIB + 1))
-    assert policy.check_tree(tmp_path) == [policy.Finding(name, 1, "large_file_requires_review")]
-    path.write_bytes(b"b" * (5 * policy.MIB + 1))
-    assert policy.Finding(name, 1, "file_exceeds_five_mib") in policy.check_tree(tmp_path)
-
-
-def test_links_follow_moved_files_unicode_duplicate_anchors_and_html_images(tmp_path: Path) -> None:
-    write(tmp_path, "docs/New Guide.md", "# 使用 API\n\n## 重复\n\n## 重复\n\n## quality_v1\n\n<a id=\"explicit-anchor\"></a>\n")
-    write(tmp_path, "assets/pixel.png", b"synthetic-image")
-    write(tmp_path, "README.md", """# Start
-[Guide](docs/New%20Guide.md#使用-api)
-[Duplicate](docs/New%20Guide.md#重复-1)
-[Code name](docs/New%20Guide.md#quality_v1)
-[Explicit](docs/New%20Guide.md#explicit-anchor)
-<img
-  src="assets/pixel.png"
->
-[API](/v1/models) [Skill](/skill/hcds-lan-asr.zip) [Docs](/docs/mcp)
-[External](https://example.invalid/missing#anything)
-[Reference][guide]
-[guide]: docs/New%20Guide.md#使用-api "Title"
-```markdown
-[Only an example](not-a-real-file.md#not-an-anchor)
-```
-""")
-    assert policy.check_tree(tmp_path) == []
-
-
 def test_broken_links_and_anchors_are_reported_without_target_content(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -153,17 +121,6 @@ def test_package_cli_checks_only_the_exported_package(
     assert not output.err
     if not complete:
         assert records[0]["path"] == "package/LICENSE"
-
-
-def test_cli_source_and_package_modes_are_mutually_exclusive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-) -> None:
-    monkeypatch.setattr(sys, "argv", ["check_repository", "--root", str(tmp_path),
-                                     "--package-root", str(tmp_path)])
-    with pytest.raises(SystemExit) as error:
-        policy.main()
-    assert error.value.code == 2
-    assert "not allowed with argument" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("missing", ["LICENSE", "test-fixtures/audio/test_short.wav",

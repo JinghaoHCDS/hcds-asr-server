@@ -215,7 +215,6 @@ async def run(args: argparse.Namespace, report: dict[str, Any]) -> None:
                 initial_check = await check_clean(service, client, job_id)
                 initial_check["seconds"] = round(time.monotonic() - started, 3)
                 initial_check["phases"] = phases
-                initial_check["transcript_chars"] = len(result["text"])
                 initial_check["text_characters"] = len(result["text"])
                 initial_check["text_sha256"] = hashlib.sha256(result["text"].encode("utf-8")).hexdigest()
                 report["transcription"] = initial_check

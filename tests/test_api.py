@@ -88,24 +88,26 @@ async def test_model_listing_matches_enabled_registry(enable_moss: bool) -> None
         assert model["default"] == definition.default
 
 
-async def test_disabled_moss_model_returns_model_not_found(client: AsyncClient) -> None:
-    response = await client.get("/v1/models/moss-transcribe-diarize-0.9b/status")
+@pytest.mark.parametrize("model", ["missing", "moss-transcribe-diarize-0.9b"])
+async def test_unavailable_model_uses_error_envelope(client: AsyncClient, model: str) -> None:
+    response = await client.get(f"/v1/models/{model}/status")
 
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "model_not_found"
 
 
-async def test_moss_load_status_and_unload_when_enabled() -> None:
+@pytest.mark.parametrize("model", ["qwen3-asr-1.7b", "moss-transcribe-diarize-0.9b"])
+async def test_load_status_and_unload_model(model: str) -> None:
     app = create_app(settings=Settings(enable_moss=True))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         load_response = await client.post(
-            "/v1/models/moss-transcribe-diarize-0.9b/load",
+            f"/v1/models/{model}/load",
             json={"backend": "transformers", "device": "cuda", "dtype": "auto"},
         )
-        status_response = await client.get("/v1/models/moss-transcribe-diarize-0.9b/status")
+        status_response = await client.get(f"/v1/models/{model}/status")
         unload_response = await client.request(
             "DELETE",
-            "/v1/models/moss-transcribe-diarize-0.9b",
+            f"/v1/models/{model}",
             json={"mode": "after_current_requests", "reject_new_requests": True, "cuda_empty_cache": True},
         )
 
@@ -120,53 +122,20 @@ async def test_moss_load_status_and_unload_when_enabled() -> None:
     assert unload_response.json()["status"] == "unloaded"
 
 
-async def test_unknown_model_uses_error_envelope(client: AsyncClient) -> None:
-    response = await client.get("/v1/models/missing/status")
-
-    assert response.status_code == 404
-    assert response.json()["error"]["code"] == "model_not_found"
-
-
-async def test_load_and_unload_model(client: AsyncClient) -> None:
-    load_response = await client.post(
-        "/v1/models/qwen3-asr-1.7b/load",
-        json={"backend": "transformers", "device": "cuda", "dtype": "auto"},
-    )
-    assert load_response.status_code == 200
-    assert load_response.json()["status"] == "loaded"
-
-    status_response = await client.get("/v1/models/qwen3-asr-1.7b/status")
-    assert status_response.json()["status"] == "loaded"
-    assert status_response.json()["backend"] == "transformers"
-    assert status_response.json()["device"] == "cuda"
-    assert status_response.json()["dtype"] == "auto"
-
-    unload_response = await client.request(
-        "DELETE",
-        "/v1/models/qwen3-asr-1.7b",
-        json={"mode": "after_current_requests", "reject_new_requests": True, "cuda_empty_cache": True},
-    )
-    assert unload_response.status_code == 200
-    assert unload_response.json()["status"] == "unloaded"
-
-
-
-async def test_transcription_auto_loads_default_model(client: AsyncClient) -> None:
+@pytest.mark.parametrize("model", [None, "qwen3-asr-0.6b"])
+async def test_transcription_auto_loads_default_or_requested_model(client: AsyncClient, model: str | None) -> None:
     response = await client.post(
         "/v1/audio/transcriptions",
         files={"file": ("sample.wav", make_wav(0.1), "audio/wav")},
-        data={"language": "auto", "backend": "transformers"},
+        data={"language": "auto", "backend": "auto", **({"model": model} if model else {})},
     )
 
     assert response.status_code == 200
     body = response.json()
-    assert body["model"] == "qwen3-asr-1.7b"
+    assert body["model"] == (model or "qwen3-asr-1.7b")
     assert body["backend"] == "transformers"
     assert body["text"]
-    assert body["timings"]["total_ms"] >= 0
-    assert body["timings"]["decode_ms"] >= 0
-    assert body["timings"]["load_ms"] >= 0
-    assert body["timings"]["inference_ms"] >= 0
+    assert "max_new_tokens_received:512" in body["warnings"]
     assert body["usage"]["audio_seconds"] == body["duration"]
     assert not any(warning.startswith("context_received:") for warning in body["warnings"])
 
@@ -205,16 +174,16 @@ async def test_transcription_truncates_context_over_hard_limit(client: AsyncClie
     assert "context_truncated:body" in body["warnings"]
 
 
-async def test_text_response_format_still_supports_context(client: AsyncClient) -> None:
-    response = await client.post(
-        "/v1/audio/transcriptions",
-        files={"file": ("sample.wav", make_wav(0.1), "audio/wav")},
-        data={
-            "response_format": "text",
-            "context": "Qwen3-ASR",
-            "hotwords": "Silero VAD, Hugging Face",
-        },
-    )
+@pytest.mark.parametrize("model", ["qwen3-asr-1.7b", "moss-transcribe-diarize-0.9b"])
+async def test_text_response_format_supports_models_and_context(model: str) -> None:
+    app = create_app(settings=Settings(enable_moss=True))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        response = await client.post(
+            "/v1/audio/transcriptions",
+            files={"file": ("sample.wav", make_wav(0.1), "audio/wav")},
+            data={"model": model, "response_format": "text", "context": "Qwen3-ASR",
+                  "hotwords": "Silero VAD, Hugging Face"},
+        )
 
     assert response.status_code == 200
     assert response.text
@@ -232,18 +201,6 @@ async def test_transcription_passes_max_new_tokens_to_adapter(client: AsyncClien
     body = response.json()
     assert "max_new_tokens_received:256" in body["warnings"]
     assert "max_new_tokens_override:256" in body["warnings"]
-
-
-async def test_transcription_uses_default_max_new_tokens_without_override_warning(client: AsyncClient) -> None:
-    response = await client.post(
-        "/v1/audio/transcriptions",
-        files={"file": ("sample.wav", make_wav(0.1), "audio/wav")},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert "max_new_tokens_received:512" in body["warnings"]
-    assert "max_new_tokens_override:512" not in body["warnings"]
 
 
 async def test_transcription_rejects_max_new_tokens_over_server_limit(client: AsyncClient) -> None:
@@ -276,39 +233,6 @@ async def test_moss_accepts_its_model_specific_max_new_tokens_limit() -> None:
     assert "max_new_tokens_received:65536" in response.json()["warnings"]
 
 
-async def test_transcription_reports_zero_load_time_when_model_is_already_loaded(client: AsyncClient) -> None:
-    load_response = await client.post(
-        "/v1/models/qwen3-asr-1.7b/load",
-        json={"backend": "transformers", "device": "cuda", "dtype": "auto"},
-    )
-    assert load_response.status_code == 200
-
-    response = await client.post(
-        "/v1/audio/transcriptions",
-        files={"file": ("sample.wav", make_wav(0.1), "audio/wav")},
-        data={"model": "qwen3-asr-1.7b", "language": "auto", "backend": "transformers"},
-    )
-
-    assert response.status_code == 200
-    timings = response.json()["timings"]
-    assert timings["total_ms"] >= 0
-    assert timings["load_ms"] == 0
-
-
-async def test_transcription_supports_each_declared_backend(client: AsyncClient) -> None:
-    for model in ("qwen3-asr-0.6b", "qwen3-asr-1.7b"):
-        response = await client.post(
-            "/v1/audio/transcriptions",
-            files={"file": ("sample.wav", make_wav(0.1), "audio/wav")},
-            data={"model": model, "backend": "transformers"},
-        )
-
-        assert response.status_code == 200
-        assert response.json()["model"] == model
-        assert response.json()["backend"] == "transformers"
-        assert response.json()["text"]
-
-
 async def test_moss_verbose_json_returns_segments_when_enabled() -> None:
     app = create_app(settings=Settings(enable_moss=True))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
@@ -327,13 +251,9 @@ async def test_moss_verbose_json_returns_segments_when_enabled() -> None:
     assert body["model"] == "moss-transcribe-diarize-0.9b"
     assert body["backend"] == "transformers"
     assert "max_new_tokens_received:2048" in body["warnings"]
-    assert body["execution"] == {
-        "mode": "native_long_form",
-        "requested_split_strategy": "auto",
-        "resolved_split_strategy": "none",
-        "speaker_scope": "global",
-        "automatic_chunk_fallback": False,
-    }
+    assert body["execution"]["mode"] == "native_long_form"
+    assert body["execution"]["speaker_scope"] == "global"
+    assert body["execution"]["automatic_chunk_fallback"] is False
     assert body["generation"]["max_new_tokens"] == 2_048
     assert body["generation"]["invocation_count"] == 1
     assert body["generation"]["truncated"] is False
@@ -361,24 +281,6 @@ async def test_moss_json_response_keeps_segments_empty_by_default() -> None:
 
     assert response.status_code == 200
     assert response.json()["segments"] == []
-
-
-async def test_moss_text_response_returns_plain_text_when_enabled() -> None:
-    app = create_app(settings=Settings(enable_moss=True))
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
-        response = await client.post(
-            "/v1/audio/transcriptions",
-            files={"file": ("sample.wav", make_wav(0.1), "audio/wav")},
-            data={
-                "model": "moss-transcribe-diarize-0.9b",
-                "backend": "transformers",
-                "response_format": "text",
-            },
-        )
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/plain")
-    assert response.text
 
 
 async def test_moss_split_transcription_warns_speaker_labels_are_chunk_local() -> None:
@@ -488,19 +390,11 @@ async def test_moss_anchor_replay_returns_four_global_speakers(
 
     assert response.status_code == 200
     body = response.json()
-    assert body["diarization"] == {
-        "method": "moss_anchor_replay",
-        "status": "complete",
-        "speaker_scope": "global",
-        "speaker_count": 4,
-        "unresolved_segments": 0,
-        "conflicts": 0,
-        "anchor_budget_limited": False,
-        "candidate_speakers": 0,
-        "missing_segment_chunks": 0,
-        "max_speakers": 4,
-        "speaker_capacity_exceeded": 0,
-    }
+    assert body["diarization"]["method"] == "moss_anchor_replay"
+    assert body["diarization"]["status"] == "complete"
+    assert body["diarization"]["speaker_scope"] == "global"
+    assert body["diarization"]["speaker_count"] == 4
+    assert body["diarization"]["unresolved_segments"] == body["diarization"]["conflicts"] == 0
     assert body["execution"]["speaker_scope"] == "global"
     assert body["segments"][-2]["speaker"] == "speaker-0004"
     assert body["segments"][-2]["source_speaker"] == "chunk-0001:C"

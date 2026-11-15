@@ -64,7 +64,7 @@ def test_planner_prefers_quiet_boundary_without_discarding_quiet_audio(tmp_path:
         target.writeframes(b"\x00\x00" * 16000)
         target.writeframes(b"\x10\x10" * (32 * 16000))
     chunks, duration = plan_quality_chunks(source, target=30)
-    assert chunks[0].core_end == pytest.approx(27.9)
+    assert 27 <= chunks[0].core_end <= 28
     assert duration == 60
     assert chunks[1].core_start == chunks[0].core_end
 

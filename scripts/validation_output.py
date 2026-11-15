@@ -39,9 +39,8 @@ def numeric_metrics(value: object) -> dict[str, Any]:
     return result
 
 
-def add_report_arguments(parser: argparse.ArgumentParser, *, output: bool = True) -> None:
-    if output:
-        parser.add_argument("--output", type=Path, help="new ignored or external JSON report (mode 0600)")
+def add_report_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--output", type=Path, help="new ignored or external JSON report (mode 0600)")
     parser.add_argument("--include-content", action="store_true",
                         help="include transcript content only in --output; stdout remains content-free")
 

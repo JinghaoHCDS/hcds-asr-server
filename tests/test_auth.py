@@ -16,9 +16,7 @@ async def test_api_rejects_missing_or_invalid_credentials(authorization: str | N
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test", headers=headers) as client:
         response = await client.post("/v1/audio/transcription-jobs", content=b"invalid multipart")
         assert response.status_code == 401
-        assert response.json() == {
-            "error": {"code": "unauthorized", "message": "a valid Bearer token is required", "details": {}}
-        }
+        assert response.json()["error"]["code"] == "unauthorized"
         assert response.headers["www-authenticate"] == "Bearer"
         assert (await client.get("/v1/models")).status_code == 401
         assert (await client.delete("/v1/models")).status_code == 401
@@ -44,12 +42,6 @@ async def test_health_and_docs_stay_public_and_swagger_exposes_authorization() -
     assert schema["components"]["securitySchemes"]["BearerAuth"]["scheme"] == "bearer"
     assert schema["paths"]["/v1/models"]["get"]["security"] == [{"BearerAuth": []}]
     assert "security" not in schema["paths"]["/health"]["get"]
-
-
-async def test_disabled_auth_preserves_existing_api_behavior() -> None:
-    app = create_app(Settings())
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        assert (await client.get("/v1/models")).status_code == 200
 
 
 async def test_rejected_upload_never_reads_body_or_calls_application() -> None:

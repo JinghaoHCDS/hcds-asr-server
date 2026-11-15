@@ -324,7 +324,6 @@ def main() -> None:
                 require(process.returncode == 0, name + " failed; inspect private stderr/results")
                 record = json.loads(metrics.read_text())
                 summary["runs"].append({"run": name, **record})
-                write_json(output / f"progress-{name}.json", {"status": "passed", "run": name})
                 print(json.dumps({"run": name, "status": "passed", "batch_wall_seconds": record["batch_wall_seconds"],
                                   "rpc_gap_proxy_seconds": record["inter_call_gap_proxy_total_seconds"]}), flush=True)
         off = [run for run in summary["runs"] if not run["prefetch"]]

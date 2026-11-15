@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
-import wave
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -24,6 +22,7 @@ from asr_server.registry import ModelCapabilities, ModelDefinition, default_mode
 from asr_server.workbench.service import WorkbenchService
 from asr_server.workers.audio import audio_duration_seconds
 from asr_server.workers.codec import result_from_payload, result_to_payload
+from tests.helpers import make_wav
 
 
 class BasicEngineAdapter:
@@ -64,16 +63,6 @@ def basic_definition() -> ModelDefinition:
     )
 
 
-def short_wav() -> bytes:
-    stream = io.BytesIO()
-    with wave.open(stream, "wb") as output:
-        output.setnchannels(1)
-        output.setsampwidth(2)
-        output.setframerate(16000)
-        output.writeframes(b"\0\0" * 16000)
-    return stream.getvalue()
-
-
 async def test_third_engine_works_through_api_and_workbench_and_rejects_capabilities_before_decode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ASR_TEMP_DIR", str(tmp_path / "temporary"))
     definition = basic_definition()
@@ -103,7 +92,7 @@ async def test_third_engine_works_through_api_and_workbench_and_rejects_capabili
                 assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "capability_not_supported"
             assert adapters[definition.id].calls == 0
             assert adapters[variant.id].calls == 0
-            response = await client.post("/v1/audio/transcriptions", files={"file": ("short.wav", short_wav())})
+            response = await client.post("/v1/audio/transcriptions", files={"file": ("short.wav", make_wav(1.0))})
             assert response.status_code == 200, response.text
             assert response.json()["text"] == "基础引擎输出" and response.json()["model"] == definition.id
             assert adapters[definition.id].definition.repository == definition.repository
@@ -112,7 +101,7 @@ async def test_third_engine_works_through_api_and_workbench_and_rejects_capabili
             assert capabilities["default_model"] == definition.id and capabilities["default_quality_profile"] == "legacy"
 
             async def upload() -> str:
-                content = short_wav()
+                content = make_wav(1.0)
                 record = (await client.post("/api/uploads", json={"filename": "source.wav", "size_bytes": len(content)})).json()
                 appended = await client.patch(f"/api/uploads/{record['id']}", content=content, headers={"Upload-Offset": "0"})
                 assert appended.status_code == 200

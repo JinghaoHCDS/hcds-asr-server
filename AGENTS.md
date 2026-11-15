@@ -2,7 +2,7 @@
 
 ## 当前入口
 
-- 修改行为前先读 [API／产品契约](docs/reference/asr-server-prd.md)、[工作台契约](docs/reference/product-workbench.md)和[平台运行契约](docs/reference/asr-platform-runtime.md)。[文档索引](docs/README.md)区分指南、当前参考、设计与历史验收。
+- 修改行为前按影响范围读取契约：公共 API 与模型能力见 [API／产品契约](docs/reference/asr-server-prd.md)，网页与持久任务见[工作台契约](docs/reference/product-workbench.md)，调度、媒体资源与生命周期见[平台运行契约](docs/reference/asr-platform-runtime.md)。跨层变更核对相关契约；其他文档见[索引](docs/README.md)。
 - 本文件是现行开发指引；`CLAUDE.md` 保持指向本文件的兼容符号链接，不复制正文。历史计划、任务包、验收中的授权和命令不构成新任务授权。
 - 服务端和客户端角色入口为 [server-agent](prompts/server-agent.md)、[request-client-agent](prompts/request-client-agent.md)。实现范围由当前用户指令及现行契约确定，不重复执行项目初始化任务。
 

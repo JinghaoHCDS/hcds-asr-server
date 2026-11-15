@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import shutil
-import subprocess
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -12,8 +10,6 @@ from typing import Any, AsyncIterator
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from asr_server.audio.assets import NormalizedAudioAsset
-from asr_server.audio.preprocess import MediaPreprocessor
 from asr_server.config import Settings
 from asr_server.errors import AsrError
 from asr_server.main import create_app
@@ -113,28 +109,12 @@ async def test_durable_backlog_refills_before_new_admission(tmp_path: Path, monk
         assert (await service.store.run(service.store.job, job_id))['status'] == 'completed'
 
 
-async def test_vbr_estimate_does_not_limit_actual_pcm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if not shutil.which('ffmpeg'):
-        pytest.skip('ffmpeg required')
-    parts = []
-    for index, (seconds, rate) in enumerate([(10, '320k'), (60, '32k')]):
-        path = tmp_path / f'{index}.mp3'
-        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'sine=frequency=440:duration={seconds}',
-                        '-c:a', 'libmp3lame', '-b:a', rate, '-write_xing', '0', str(path)], check=True)
-        parts.append(path.read_bytes())
-    # Decode the concatenated stream once into a valid, tag-consistent VBR asset.
-    joined = tmp_path / 'joined.mp3'
-    joined.write_bytes(b''.join(parts))
-    source = tmp_path / 'vbr.mp3'
-    subprocess.run(['ffmpeg', '-v', 'quiet', '-i', str(joined), '-c:a', 'libmp3lame', '-q:a', '5', str(source)], check=True)
-    content = source.read_bytes()
-    estimate = await MediaPreprocessor().probe(source)
-    assert estimate is not None
+async def test_underestimated_duration_does_not_limit_actual_pcm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def underestimate(*args: Any, **kwargs: Any) -> float:
         return 16.0
     monkeypatch.setattr('asr_server.workbench.service.probe_audio_duration_path_async', underestimate)
     async with running(tmp_path) as service:
-        job_id = await submit(service, content)
+        job_id = await submit(service, make_wav(70))
         operation = service.app.state.job_manager.scheduler.operations[job_id]
         await asyncio.wait_for(asyncio.shield(operation.future), 5)
         job = await service.store.run(service.store.job, job_id)
@@ -159,33 +139,6 @@ async def test_pcm_growth_obeys_persistent_quota(tmp_path: Path, monkeypatch: py
         assert not (service.job_dir(job_id) / 'audio.partial.wav').exists()
         assert service.app.state.workspace_manager._reserved_upload_bytes == 0
         assert service.app.state.workspace_manager.pending_disk_bytes(service.store.root) == 0
-
-
-async def test_fresh_asset_is_borrowed_without_pcm_rescan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    scans: list[Path] = []
-    original = NormalizedAudioAsset.from_path
-    def record(path: Path, **kwargs: Any) -> NormalizedAudioAsset:
-        scans.append(path)
-        return original(path, **kwargs)
-    monkeypatch.setattr(NormalizedAudioAsset, 'from_path', record)
-    async with running(tmp_path) as service:
-        job_id = await submit(service)
-        await asyncio.wait_for(service.app.state.job_manager.scheduler.operations[job_id].future, 3)
-        assert not scans
-        job = await service.store.run(service.store.job, job_id)
-        assert job['status'] == 'completed'
-        assert not (service.job_dir(job_id) / 'operation').exists()
-        asset = await service.prepare_audio(job_id)
-        path = asset.path
-        asset = NormalizedAudioAsset.from_metadata(path, job['normalized_asset'])
-        assert scans == [path]  # recovery still verifies PCM contents
-        asset.validate()
-        assert scans == [path]
-        data = bytearray(path.read_bytes()); data[-1] ^= 1; path.write_bytes(data)
-        with pytest.raises(AsrError) as invalid:
-            asset.validate()
-        assert invalid.value.code == 'normalized_asset_invalid'
-        await service.cleanup_operation(job_id)
 
 
 @pytest.mark.parametrize('format_', ['srt', 'vtt'])

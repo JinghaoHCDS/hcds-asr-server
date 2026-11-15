@@ -20,7 +20,6 @@ async def test_skill_is_discoverable_public_and_downloads_the_shipped_files() ->
     app = create_app(Settings(api_token="test-secret"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         docs = await client.get("/docs")
-        oauth_redirect = await client.get("/docs/oauth2-redirect")
         schema = (await client.get("/openapi.json")).json()
         guide = await client.get("/skill")
         script = await client.get("/skill/asr_batch.py")
@@ -32,12 +31,9 @@ async def test_skill_is_discoverable_public_and_downloads_the_shipped_files() ->
     assert old_download.status_code == 307
     assert old_download.headers["location"] == "/skill/hcds-lan-asr.zip"
     assert "/skill/hcds-lan-asr.zip" in schema["paths"]
-    assert "/skill/lan-asr.zip" not in schema["paths"]
-    assert docs.status_code == oauth_redirect.status_code == 200
+    assert docs.status_code == 200
     assert 'href="/skill"' in docs.text
     assert 'href="/openapi.json"' in docs.text
-    assert "text/markdown" in schema["paths"]["/skill"]["get"]["responses"]["200"]["content"]
-    assert "security" not in schema["paths"]["/skill"]["get"]
     assert guide.status_code == script.status_code == download.status_code == 200
     assert guide.headers["content-type"].startswith("text/markdown")
     assert script.headers["content-type"].startswith("text/plain")

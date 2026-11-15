@@ -88,12 +88,7 @@ flowchart LR
 - FastAPI 网关监听 `0.0.0.0:18080`，提供工作台、控制面和单 FIFO。
 - 真实模型在独立受控 worker 子进程中运行，通过内部 IPC 调用；不新增对外模型端口。mock 保留无 GPU 开发能力。
 
-端口规划：
-
-- `18080`：唯一对 Mac mini 暴露的正式 ASR API 入口。服务进程运行在 WSL Arch Linux 内，监听 `0.0.0.0:18080`；Windows 侧只需要为这个端口添加专用网络入站防火墙规则。
-- `8001`：可选的 WSL 内部 Qwen3-ASR worker 端口。只有当后续把 Qwen 适配器拆成独立 worker 进程时才使用；默认第一版不需要开放。若启用，必须只绑定 WSL 内部 loopback 或 Unix socket，不为 Windows 防火墙添加入站规则，不对 Mac mini 暴露。
-
-历史测试端口 `8765` 不属于正式设计，不应写入部署、启动、自启或防火墙配置。正式验收只使用 `18080`。
+唯一 LAN 入口为 `18080`，Windows 仅为此端口配置专用网络入站规则。模型 worker 使用进程间管道通信，无需额外监听端口。
 
 ## 5. 模型能力矩阵
 
@@ -128,44 +123,7 @@ flowchart LR
 
 `GET /v1/models`
 
-返回：
-
-```json
-{
-  "models": [
-    {
-      "id": "qwen3-asr-1.7b",
-      "provider": "QwenLM",
-      "status": "unloaded",
-      "default": true,
-      "capabilities": {
-        "transcription": true,
-        "streaming": false,
-        "timestamps": [],
-        "forced_alignment": false,
-        "languages": ["auto", "zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "fil", "fa", "el", "hu", "mk", "ro"],
-        "chinese_dialects": ["Anhui", "Dongbei", "Fujian", "Gansu", "Guizhou", "Hebei", "Henan", "Hubei", "Hunan", "Jiangxi", "Ningxia", "Shandong", "Shaanxi", "Shanxi", "Sichuan", "Tianjin", "Yunnan", "Zhejiang", "Cantonese-Hong-Kong-accent", "Cantonese-Guangdong-accent", "Wu", "Minnan"],
-        "backends": ["transformers"]
-      }
-    },
-    {
-      "id": "qwen3-asr-0.6b",
-      "provider": "QwenLM",
-      "status": "unloaded",
-      "default": false,
-      "capabilities": {
-        "transcription": true,
-        "streaming": false,
-        "timestamps": [],
-        "forced_alignment": false,
-        "languages": ["auto", "zh", "en", "yue", "ar", "de", "fr", "es", "pt", "id", "it", "ko", "ru", "th", "vi", "ja", "tr", "hi", "ms", "nl", "sv", "da", "fi", "pl", "cs", "fil", "fa", "el", "hu", "mk", "ro"],
-        "chinese_dialects": ["Anhui", "Dongbei", "Fujian", "Gansu", "Guizhou", "Hebei", "Henan", "Hubei", "Hunan", "Jiangxi", "Ningxia", "Shandong", "Shaanxi", "Shanxi", "Sichuan", "Tianjin", "Yunnan", "Zhejiang", "Cantonese-Hong-Kong-accent", "Cantonese-Guangdong-accent", "Wu", "Minnan"],
-        "backends": ["transformers"]
-      }
-    }
-  ]
-}
-```
+返回 `{ "models": [...] }`。每项包含模型 ID、来源／revision、默认标记、加载状态和 `capabilities`。调用方从实际响应读取语言、后端、时间粒度、执行模式和 speaker scope；可选模型与对齐能力随部署启用状态变化。模型用途与能力边界见上表。
 
 ### 6.3 查询单个模型状态
 
@@ -344,11 +302,10 @@ Content-Type: `multipart/form-data`
 
 适合长音频、批处理、前端需要进度展示、或 Mac 项目不希望 HTTP 长连接阻塞的场景。
 
-第一版采用内存 job manager 和单 worker FIFO 队列：
+`/v1` 使用内存 job manager，并接入[统一 FIFO](asr-platform-runtime.md#请求调度与取消)：
 
 - 服务端可以接收多个 job，但同一时间只运行一个转录 job。
 - 后提交的 job 保持 `queued`，通过 `queue_position` 暴露排队位置。
-- 不引入 Redis、Celery、数据库或多 worker 推理。
 - 进程重启后内存 job 可以丢失；客户端应将 `job_not_found` 视为需要重新提交。
 - job 结果默认保留 1 小时，之后可过期清理。
 
@@ -553,7 +510,7 @@ Content-Type: `multipart/form-data`
 同步与异步阈值：
 
 - 单个请求总音频时长小于等于 10 分钟时，允许走同步 `POST /v1/audio/transcriptions`。
-- 单个请求总音频时长超过 10 分钟时，同步接口应返回 `202 accepted` 并创建异步 job，响应包含 `id` 和 `status_url`；如果暂未实现自动创建 job，必须返回明确错误并提示客户端使用 `POST /v1/audio/transcription-jobs`。
+- 单个请求总音频时长超过 10 分钟时，同步接口返回 `202 accepted` 并创建异步 job，响应包含 `id` 和 `status_url`。
 - 单文件默认最大 6 小时。
 - 超过服务端限制返回 `413 audio_too_large` 或 `422 duration_limit_exceeded`。
 
@@ -686,27 +643,7 @@ stdio MCP tools：
 - 首次请求某个模型时可自动加载，但返回时间可能较长。
 - 转录完成后 3 分钟内没有新的同模型转录请求时，自动卸载模型并清理 CUDA cache；新请求到来时取消上一轮空闲卸载计时，直到该请求结束后重新计时。
 
-建议配置：
-
-```yaml
-server:
-  host: 0.0.0.0
-  port: 18080
-  public_base_url: http://YOUR_WINDOWS_LAN_IP:18080
-
-models:
-  default: qwen3-asr-1.7b
-  auto_load_on_request: true
-  idle_unload_seconds: 180
-  max_loaded_models: 1
-
-limits:
-  max_upload_mb: 512
-  max_audio_seconds_sync: 600
-  request_timeout_seconds: 3600
-  job_result_ttl_seconds: 3600
-  max_queued_jobs: 20
-```
+配置使用环境变量，名称与默认值见 [.env.example](../../.env.example)，加载行为见[部署指南](../guides/wsl-deployment.md)。
 
 ## 10. 安全要求
 

@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import hashlib
-import json
 import shutil
 import sqlite3
 import threading
-import wave
 from dataclasses import replace
 from contextlib import contextmanager
 from pathlib import Path
@@ -26,16 +23,11 @@ from asr_server.workbench import service as service_module
 from asr_server.workbench.security import COOKIE_NAME, verify_password
 from asr_server.workbench.service import WorkbenchService
 from asr_server.workbench.store import WorkbenchStore
+from tests.helpers import make_wav
 
 
 def audio_bytes() -> bytes:
-    output = io.BytesIO()
-    with wave.open(output, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(16000)
-        audio.writeframes(b"\0\0" * 32000)
-    return output.getvalue()
+    return make_wav(2, amplitude=0)
 
 
 @pytest.fixture
@@ -583,7 +575,10 @@ async def test_user_cancel_wins_over_simultaneous_shutdown(workbench: tuple[Fast
         recovered.close()
 
 
-async def test_delete_intent_survives_cancellation_cleanup_await(workbench: tuple[FastAPI, WorkbenchService, AsyncClient], monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("outcome", ["cancelled", "failed"])
+async def test_delete_intent_survives_terminal_cleanup_await(
+    workbench: tuple[FastAPI, WorkbenchService, AsyncClient], monkeypatch: pytest.MonkeyPatch, outcome: str,
+) -> None:
     _app, service, client = workbench
     running_entered, running_release = asyncio.Event(), asyncio.Event()
     cleanup_entered, cleanup_release = threading.Event(), threading.Event()
@@ -592,6 +587,8 @@ async def test_delete_intent_survives_cancellation_cleanup_await(workbench: tupl
     async def running(*args: Any, **kwargs: Any) -> dict[str, Any]:
         running_entered.set()
         await running_release.wait()
+        if outcome == "failed":
+            raise AsrError(422, "generation_truncated", "test error before cleanup")
         await kwargs["before_chunk"](0, 1)
         raise AssertionError("cancelled task should not complete")
     monkeypatch.setattr(service_module, "run_transcription_path", running)
@@ -606,7 +603,8 @@ async def test_delete_intent_survives_cancellation_cleanup_await(workbench: tupl
             assert cleanup_release.wait(3), "test cleanup gate was not released"
         original_rmtree(path, *args, **kwargs)
     monkeypatch.setattr(shutil, "rmtree", gated_rmtree)
-    await client.post(f"/api/jobs/{job_id}/cancel")
+    if outcome == "cancelled":
+        await client.post(f"/api/jobs/{job_id}/cancel")
     running_release.set()
     assert await asyncio.to_thread(cleanup_entered.wait, 2)
     try:
@@ -668,39 +666,3 @@ async def test_request_hotwords_inherit_approved_domain_aliases(workbench: tuple
     assert qwen["aliases"] == ["千问 ASR"]
     assert qwen["auto_normalize"] is True
     assert len(snapshot["entries"]) == 2
-
-
-async def test_delete_intent_survives_failed_job_cleanup_await(workbench: tuple[FastAPI, WorkbenchService, AsyncClient], monkeypatch: pytest.MonkeyPatch) -> None:
-    _app, service, client = workbench
-    running_entered, running_release = asyncio.Event(), asyncio.Event()
-    cleanup_entered, cleanup_release = threading.Event(), threading.Event()
-    original_rmtree = shutil.rmtree
-    blocked = False
-    async def failing(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        running_entered.set()
-        await running_release.wait()
-        raise AsrError(422, "generation_truncated", "test error before cleanup")
-    monkeypatch.setattr(service_module, "run_transcription_path", failing)
-    await login(client)
-    job_id = await submit(client)
-    await asyncio.wait_for(running_entered.wait(), 1)
-    def gated_rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
-        nonlocal blocked
-        if Path(path) == service.job_dir(job_id) / "work" and not blocked:
-            blocked = True
-            cleanup_entered.set()
-            assert cleanup_release.wait(3)
-        original_rmtree(path, *args, **kwargs)
-    monkeypatch.setattr(shutil, "rmtree", gated_rmtree)
-    running_release.set()
-    assert await asyncio.to_thread(cleanup_entered.wait, 2)
-    try:
-        assert (await client.delete(f"/api/jobs/{job_id}")).status_code == 202
-    finally:
-        cleanup_release.set()
-    for _ in range(100):
-        if (await client.get(f"/api/jobs/{job_id}")).status_code == 404:
-            break
-        await asyncio.sleep(0.01)
-    assert (await client.get(f"/api/jobs/{job_id}")).status_code == 404
-    assert not service.job_dir(job_id).exists()

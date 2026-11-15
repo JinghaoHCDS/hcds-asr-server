@@ -42,7 +42,7 @@ def wav_duration(audio: bytes) -> float:
 
 def test_short_audio_does_not_split_in_auto_mode() -> None:
     result = split_audio(
-        b"a" * 160,
+        make_wav(0.01),
         split_strategy="auto",
         max_chunk_seconds=1.0,
         overlap_seconds=0.1,
@@ -54,26 +54,6 @@ def test_short_audio_does_not_split_in_auto_mode() -> None:
     assert result.chunks[0].end == pytest.approx(0.01)
 
 
-def test_fixed_strategy_splits_raw_audio_with_overlap() -> None:
-    result = split_audio(
-        b"a" * 1760,
-        split_strategy="fixed",
-        max_chunk_seconds=0.04,
-        overlap_seconds=0.01,
-    )
-
-    assert result.strategy == "fixed"
-    assert len(result.chunks) == 4
-    assert result.chunks[0].start == 0.0
-    assert result.chunks[1].start == pytest.approx(0.03)
-    assert result.chunks[-1].end == pytest.approx(0.11)
-    assert all(current.start < current.end for current in result.chunks)
-    assert all(
-        previous.start <= current.start <= previous.end
-        for previous, current in zip(result.chunks, result.chunks[1:])
-    )
-
-
 def test_fixed_strategy_keeps_wav_chunks_decodable() -> None:
     result = split_audio(
         make_wav(0.11),
@@ -83,6 +63,7 @@ def test_fixed_strategy_keeps_wav_chunks_decodable() -> None:
     )
 
     assert len(result.chunks) == 4
+    assert result.chunks[1].start == pytest.approx(0.03)
     assert wav_duration(result.chunks[0].audio) == pytest.approx(0.04)
     assert wav_duration(result.chunks[-1].audio) == pytest.approx(0.02)
 
@@ -114,7 +95,8 @@ def test_energy_strategy_splits_wav_on_silence() -> None:
     assert result.chunks[1].end < 1.6
 
 
-def test_vad_alias_falls_back_to_energy_when_silero_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("strategy", ["auto", "vad"])
+def test_split_falls_back_to_energy_when_silero_is_unavailable(monkeypatch: pytest.MonkeyPatch, strategy: str) -> None:
     audio = make_segmented_wav(
         [
             (0.2, 0),
@@ -131,13 +113,13 @@ def test_vad_alias_falls_back_to_energy_when_silero_is_unavailable(monkeypatch: 
 
     result = split_audio(
         audio,
-        split_strategy="vad",
+        split_strategy=strategy,
         max_chunk_seconds=0.8,
         overlap_seconds=0.03,
     )
 
     assert result.strategy == "energy"
-    assert result.requested_strategy == "vad"
+    assert result.requested_strategy == strategy
     assert result.vad_backend == "energy"
     assert any(warning.startswith("silero_vad_unavailable") for warning in result.warnings)
     assert len(result.chunks) == 2
@@ -169,47 +151,6 @@ def test_auto_prefers_silero_for_long_audio_when_available(monkeypatch: pytest.M
     assert result.requested_strategy == "auto"
     assert result.vad_backend == "silero"
     assert len(result.chunks) == 2
-
-
-def test_auto_falls_back_to_energy_when_silero_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
-    audio = make_segmented_wav(
-        [
-            (0.2, 0),
-            (0.4, 10_000),
-            (0.5, 0),
-            (0.4, 10_000),
-        ]
-    )
-
-    def unavailable(*args: object, **kwargs: object) -> list[tuple[float, float]]:
-        raise splitter_module._SileroUnavailable("test unavailable")
-
-    monkeypatch.setattr(splitter_module, "_silero_intervals", unavailable)
-
-    result = split_audio(
-        audio,
-        split_strategy="auto",
-        max_chunk_seconds=0.8,
-        overlap_seconds=0.03,
-    )
-
-    assert result.strategy == "energy"
-    assert result.requested_strategy == "auto"
-    assert result.vad_backend == "energy"
-    assert len(result.chunks) == 2
-    assert any(warning.startswith("silero_vad_unavailable") for warning in result.warnings)
-
-
-def test_overlap_must_be_smaller_than_chunk_length() -> None:
-    with pytest.raises(AsrError) as exc_info:
-        split_audio(
-            b"a" * 1600,
-            split_strategy="fixed",
-            max_chunk_seconds=1.0,
-            overlap_seconds=1.0,
-        )
-
-    assert exc_info.value.code == "bad_request"
 
 
 def test_duration_limit_is_enforced_before_sync_transcription(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -361,7 +302,7 @@ def test_path_vad_honors_cancellation_event(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("chunk,overlap", [
-    (0.0, 0.0), (1.0, float("nan")), (float("nan"), 0.0),
+    (0.0, 0.0), (1.0, 1.0), (1.0, float("nan")), (float("nan"), 0.0),
     (float("inf"), 0.0), (1.0, float("inf")), (1.0, 1.0 - 1e-12),
     (1e-9, 0.0),
 ])

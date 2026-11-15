@@ -31,9 +31,8 @@ SOURCE_DIRECTORIES = (
 SOURCE_FILES = (
     "AGENTS.md", "CLAUDE.md", "README.md", "pyproject.toml", "uv.lock", ".python-version", ".env.example", ".gitignore",
     ".github/workflows/ci.yml", ".gitleaks.toml", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md",
-    "frontend/package.json", "frontend/package-lock.json", "frontend/pnpm-lock.yaml",
-    "frontend/index.html", "frontend/tsconfig.json", "frontend/tsconfig.app.json",
-    "frontend/tsconfig.node.json", "frontend/vite.config.ts", "frontend/design.md", "frontend/.gitignore",
+    "frontend/package.json", "frontend/package-lock.json", "frontend/index.html", "frontend/tsconfig.json",
+    "frontend/vite.config.ts", "frontend/design.md", "frontend/.gitignore",
     "test-fixtures/audio/test_short.wav", "test-fixtures/audio/README.md",
     "test-fixtures/audio/test_short.reference.txt", "test-fixtures/audio/test_short.source.json",
     "skills/hcds-lan-asr/SKILL.md", "skills/hcds-lan-asr/scripts/asr_batch.py",

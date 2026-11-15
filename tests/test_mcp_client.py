@@ -55,7 +55,6 @@ async def test_transcribe_file_uploads_allowed_audio_to_existing_gateway(tmp_pat
     assert b"sample.wav" in captured_body
     assert b"RIFF-test-audio" in captured_body
     assert b"qwen3-asr-1.7b" in captured_body
-    assert b"project" not in captured_body
     assert "项目术语".encode() in captured_body
 
 
@@ -237,7 +236,6 @@ async def test_gateway_error_envelope_is_preserved_for_mcp_callers(tmp_path: Pat
     assert raised.value.status_code == 422
     assert raised.value.code == "capability_not_supported"
     assert raised.value.details == {"timestamps": "word"}
-    assert str(raised.value) == "capability_not_supported: timestamps are not supported"
 
 
 async def test_model_lifecycle_operations_use_declared_management_routes(tmp_path: Path) -> None:

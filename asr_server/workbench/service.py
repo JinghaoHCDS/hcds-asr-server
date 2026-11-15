@@ -1163,7 +1163,7 @@ class WorkbenchService:
                         "resolution": "pending" if "moss_coverage_pending" in result.warnings else "resolved"}, total,
                         **self.attempt_arguments(job_id))
                     self.progress_saved[job_id] = time.monotonic()
-            result = await run_transcription_path(
+            result: dict[str, Any] = await run_transcription_path(
                 asset.path, workspace=workspace, manager=self.app.state.manager, settings=self.settings,
                 request=request, stage_callback=stage, before_chunk=before_chunk, after_chunk=after_chunk,
                 checkpoint_dir=root / "checkpoints",
@@ -1173,7 +1173,7 @@ class WorkbenchService:
             self.prepare_result(result, segment_timestamps=definition.capabilities.segment_timestamps)
             ensure_speakers(result)
             result["expected_speakers"] = job.get("expected_speakers")
-            if job.get("expected_speakers") is not None and len(speaker_view(dict(result))["speakers"]) != job["expected_speakers"]:
+            if job.get("expected_speakers") is not None and len(result["speakers"]) != job["expected_speakers"]:
                 result["speaker_count_mismatch"] = True
             await self.cleanup_operation(job_id)
             async with self.lock:
@@ -1190,17 +1190,7 @@ class WorkbenchService:
                 self.terminal(job, "completed")
                 await self.store.run(self.store.save_version, job, **self.attempt_arguments(job_id))
             emit("job.completed")
-        except WorkbenchInterrupted:
-            job = (await self.store.run(self.store.job_metadata, job_id))
-            if self.cancelled(job_id):
-                await self.finish_cancel(job)
-            elif self.is_stopping():
-                job["status"] = "queued"
-                job["progress"]["phase"] = "queued"
-                (await self.store.run(self.store.save_job, job))
-            else:
-                await self.finish_cancel(job)
-        except asyncio.CancelledError:
+        except (WorkbenchInterrupted, asyncio.CancelledError):
             job = (await self.store.run(self.store.job_metadata, job_id))
             if self.cancelled(job_id):
                 await self.finish_cancel(job)

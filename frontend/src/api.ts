@@ -52,7 +52,7 @@ export interface Capabilities {
   storage: { used_bytes: number; quota_bytes: number };
 }
 export interface Issue { code?: string; kind?: string; type?: string; message?: string; start?: number; end?: number; chunk_index?: number }
-export interface Segment { id: string; index: number; start: number; end: number; text: string; raw_text?: string; timestamps?: unknown[]; speaker_id?: string | null; model_speaker_id?: string | null; speaker_assignment?: string; speaker_resolution?: string; speaker_scope?: string; text_edited?: boolean }
+export interface Segment { id: string; index: number; start: number; end: number; text: string; raw_text?: string; timestamps?: unknown[]; speaker_id?: string | null; model_speaker_id?: string | null; speaker_assignment?: string; speaker_resolution?: string; speaker_scope?: string; speaker?: string | null; source_speaker?: string | null; chunk_index?: number | null; text_edited?: boolean }
 export function pendingSpeaker(segment: Segment, speakers: Record<string, Speaker>, raw = false) {
   const id = raw ? segment.model_speaker_id : segment.speaker_id;
   if (!id) return true;

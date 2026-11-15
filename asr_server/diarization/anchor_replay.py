@@ -113,11 +113,14 @@ class AnchorReplaySequence:
             anchors_complete = True
         else:
             local_to_global, anchors_complete = self._resolve_anchor_labels(intervals, result.segments)
+        # Only the trailing synthetic silence may be crossed into the body;
+        # crossing any actual reference audio remains an identity conflict.
+        reference_end = intervals[-1].end if intervals else prefix_duration
         body_segments: list[TranscriptionSegment] = []
         for segment in result.segments:
             if segment.end <= prefix_duration:
                 continue
-            if segment.start < prefix_duration:
+            if segment.start < reference_end:
                 self._conflicts += 1
                 continue
             body_segments.append(segment)
@@ -125,7 +128,7 @@ class AnchorReplaySequence:
             segment.speaker
             for segment in body_segments
             if segment.speaker is not None
-            and segment.end - segment.start >= self._config.min_anchor_seconds
+            and segment.end - max(segment.start, prefix_duration) >= self._config.min_anchor_seconds
         }
         if result.text.strip() and not body_segments:
             self._missing_segment_chunks += 1

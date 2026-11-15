@@ -3,6 +3,18 @@ import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
 import { clock, message, pendingSpeaker, speakerColor, type Speaker, type Issue, type Segment } from './api';
 import { Icon } from './icons';
 
+function blockSpeaker(segment: Segment) {
+  const source = segment.source_speaker || (segment.speaker_scope === 'chunk' ? segment.speaker : null);
+  const qualified = source?.match(/^chunk-(\d+):(.+)$/);
+  const block = qualified ? Number(qualified[1]) : segment.chunk_index;
+  const label = qualified?.[2] ?? source;
+  return {
+    block, label,
+    blockKey: block != null ? `block:${block}` : undefined,
+    speakerKey: block != null && label ? `source:${block}:${label}` : undefined,
+  };
+}
+
 // Invalidate offscreen sizes, then restore mounted sizes: clearing the cache
 // alone leaves unchanged DOM rows at their estimates until their next resize.
 function useRemeasureOnWidth(root: RefObject<HTMLDivElement | null>, list: Virtualizer<HTMLDivElement, Element>) {
@@ -50,18 +62,37 @@ export default function Transcript({ segments, raw, position, seek, onEdit, onAs
   const [assignee, setAssignee] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [assignError, setAssignError] = useState('');
-  const personId = (segment: Segment) => raw ? segment.model_speaker_id : segment.speaker_id;
   const [time, setTime] = useState(''); const [timeError, setTimeError] = useState('');
-  const rows = useMemo(() => segments.map((segment, index) => ({ segment, index }))
-    .filter(({ segment }) => (person === 'all' || (person === 'unknown'
-      ? pendingSpeaker(segment, speakers || {}, raw)
-      : (raw ? segment.model_speaker_id : segment.speaker_id) === person))
-      && (!deferredQuery || (raw ? segment.raw_text ?? segment.text : segment.text).toLocaleLowerCase().includes(deferredQuery))),
-    [segments, raw, deferredQuery, person, speakers]);
+  const entries = useMemo(() => segments.map((segment, index) => ({
+    segment, index, speakerId: raw ? segment.model_speaker_id : segment.speaker_id,
+    uncertain: pendingSpeaker(segment, speakers || {}, raw),
+    source: blockSpeaker(segment),
+    text: raw ? segment.raw_text ?? segment.text : segment.text,
+  })), [segments, raw, speakers]);
+  const pendingFilter = person === 'unknown' || person.startsWith('block:') || person.startsWith('source:');
+  const rows = useMemo(() => entries.filter(({ speakerId, uncertain, source, text }) =>
+    (person === 'all' || (pendingFilter
+      ? uncertain && (person === 'unknown' || person === source.blockKey || person === source.speakerKey)
+      : speakerId === person))
+    && (!deferredQuery || text.toLocaleLowerCase().includes(deferredQuery))),
+  [entries, deferredQuery, person, pendingFilter]);
+  const sourceGroups = useMemo(() => {
+    const blocks = new Map<number, Map<string, string>>();
+    for (const { uncertain, source } of entries) {
+      const { block, label, blockKey, speakerKey } = source;
+      if (block == null || !label || !speakerKey) continue;
+      // Keep the selected option visible after its last pending segment is assigned.
+      if (!uncertain && person !== blockKey && person !== speakerKey) continue;
+      const labels = blocks.get(block) ?? new Map<string, string>();
+      labels.set(speakerKey, label);
+      blocks.set(block, labels);
+    }
+    return blocks;
+  }, [entries, person]);
   const selectedIds = useMemo(() => rows.filter(({ segment }) => selected.has(segment.id)).map(({ segment }) => segment.id),
     [rows, selected]);
   const people = Object.entries(speakers || {});
-  const canAssign = !!onAssign && !raw && person === 'unknown' && people.length > 0;
+  const canAssign = !!onAssign && !raw && pendingFilter && people.length > 0;
   const filterSettled = deferredQuery === query.trim().toLocaleLowerCase();
   const list = useVirtualizer({ count: rows.length, getScrollElement: () => root.current, estimateSize: () => 112, overscan: 4,
     getItemKey: index => rows[index].segment.id || rows[index].index });
@@ -69,7 +100,7 @@ export default function Transcript({ segments, raw, position, seek, onEdit, onAs
   const current = rows.findIndex(({ segment }) => position >= segment.start && position < segment.end);
   const pendingJump = useRef<number | null>(null);
 
-  useEffect(() => { setMatch(0); root.current?.scrollTo({ top: 0 }); }, [deferredQuery, raw]);
+  useEffect(() => { setMatch(0); root.current?.scrollTo({ top: 0 }); }, [deferredQuery, person, raw]);
   useEffect(() => { setSelected(new Set()); setAssignError(''); }, [query, person, raw]);
   useEffect(() => {
     if (jump) {
@@ -123,7 +154,16 @@ export default function Transcript({ segments, raw, position, seek, onEdit, onAs
         <div className="search-field"><Icon name="search" size={17} /><input type="search" autoComplete="off" aria-label="搜索全文" placeholder="搜索全文…" value={query} onChange={e => { setQuery(e.target.value); setFollow(false); }} onKeyDown={e => { if (e.key === 'Enter') nextMatch(e.shiftKey ? -1 : 1); }} />
           {query && <button type="button" className="icon-button" aria-label="清除搜索" onClick={() => setQuery('')}><Icon name="close" size={14} /></button>}
         </div>
-        {(people.length > 0 || segments.some(s => s.speaker_resolution)) && <label className="speaker-filter"><span className="visually-hidden">说话人</span><select aria-label="按说话人筛选" value={person} onChange={e => { setPerson(e.target.value); setFollow(false); }}><option value="all">全部说话人</option>{people.map(([id, p]) => <option key={id} value={id}>{id} {p.name}{p.scope === 'chunk' ? '（分块内）' : ''}</option>)}<option value="unknown">待确认</option></select></label>}
+        {(people.length > 0 || sourceGroups.size > 0 || segments.some(s => s.speaker_resolution)) &&
+          <label className="speaker-filter"><select aria-label="按说话人筛选" value={person} onChange={e => { setPerson(e.target.value); setFollow(false); }}>
+            <option value="all">全部说话人</option>
+            <option value="unknown">待确认</option>
+            {people.map(([id, p]) => <option key={id} value={id}>{id} {p.name}{p.scope === 'chunk' ? '（分块内）' : ''}</option>)}
+            {[...sourceGroups].map(([block, labels]) => <optgroup key={block} label={`第 ${block + 1} 块 · 待确认`}>
+              <option value={`block:${block}`}>第 {block + 1} 块 · 全部待确认</option>
+              {[...labels].map(([key, label]) => <option key={key} value={key}>第 {block + 1} 块 · {label}</option>)}
+            </optgroup>)}
+          </select></label>}
       </div>
       {canAssign && rows.length > 0 && <form className="speaker-batch" onSubmit={e => { e.preventDefault(); void assign(); }}>
         <button type="button" className="button ghost small" disabled={assigning || !filterSettled} onClick={() => setSelected(selectedIds.length === rows.length ? new Set() : new Set(rows.map(({ segment }) => segment.id)))}>
@@ -148,17 +188,22 @@ export default function Transcript({ segments, raw, position, seek, onEdit, onAs
       {!rows.length && <div className="search-empty"><Icon name="search" size={25} /><p>没有匹配的片段</p><button type="button" className="text-link" onClick={() => { setQuery(''); setPerson('all'); }}>清除筛选，查看全文</button></div>}
       <div style={{ height: list.getTotalSize(), position: 'relative' }}>
         {list.getVirtualItems().map(row => {
-          const { segment, index } = rows[row.index];
+          const { segment, index, speakerId, uncertain, source, text } = rows[row.index];
           const near = issues.some(issue => typeof issue !== 'string' && (issue.start !== undefined ? issue.start <= segment.end && (issue.end ?? issue.start) >= segment.start : issue.chunk_index === segment.index));
-          const speakerId = personId(segment);
           const speaker = speakerId ? speakers?.[speakerId] : undefined;
-          const uncertain = pendingSpeaker(segment, speakers || {}, raw);
-          const text = raw ? segment.raw_text ?? segment.text : segment.text;
           const at = deferredQuery ? text.toLocaleLowerCase().indexOf(deferredQuery) : -1;
           return <div key={row.key} data-index={row.index} ref={list.measureElement} className="virtual-row" style={{ transform: `translateY(${row.start}px)` }}>
             <div className={`transcript-segment ${position >= segment.start && position < segment.end ? 'playing' : ''} ${near ? 'needs-review' : ''}`}>
               <button type="button" className="segment-time" onClick={() => seek(segment.start)} aria-label={`回听 ${clock(segment.start)} 的片段`}><span className="segment-number">{String(index + 1).padStart(2, '0')}</span>{clock(segment.start)}<Icon name="play" size={12} /></button>
-              <div className="segment-body">{(people.length > 0 || segment.speaker_resolution) && <div className="speaker-label" style={{ color: speakerColor(speakerId) }}>{speakerId && <span className="speaker-dot" style={{ background: speakerColor(speakerId) }} />}{speaker ? `${speakerId} ${speaker.name}` : '说话人待确认'}{speaker && uncertain && <small> · 归属待确认{speaker.scope === 'chunk' ? '（分块内）' : ''}</small>}</div>}<button type="button" className="segment-text" onClick={() => seek(segment.start)}>{at < 0 ? text : <>{text.slice(0, at)}<mark>{text.slice(at, at + deferredQuery.length)}</mark>{text.slice(at + deferredQuery.length)}</>}{near && <span className="review-label" title="此处有待复核问题">待回听</span>}</button></div>
+              <div className="segment-body">
+                {(people.length > 0 || segment.speaker_resolution || source.speakerKey) && <div className="speaker-label" style={{ color: speakerColor(speakerId) }}>
+                  {speakerId && <span className="speaker-dot" style={{ background: speakerColor(speakerId) }} />}
+                  {speaker ? `${speakerId} ${speaker.name}` : '说话人待确认'}
+                  {speaker && uncertain && <small> · 归属待确认{speaker.scope === 'chunk' && !source.speakerKey ? '（分块内）' : ''}</small>}
+                  {uncertain && source.block != null && source.label && <small> · 第 {source.block + 1} 块 · {source.label}</small>}
+                </div>}
+                <button type="button" className="segment-text" onClick={() => seek(segment.start)}>{at < 0 ? text : <>{text.slice(0, at)}<mark>{text.slice(at, at + deferredQuery.length)}</mark>{text.slice(at + deferredQuery.length)}</>}{near && <span className="review-label" title="此处有待复核问题">待回听</span>}</button>
+              </div>
               {canAssign && <input type="checkbox" className="segment-select" aria-label={`选择第 ${index + 1} 段`} disabled={assigning || !filterSettled} checked={selected.has(segment.id)} onChange={e => {
                 const checked = e.target.checked;
                 setSelected(previous => {
@@ -173,6 +218,6 @@ export default function Transcript({ segments, raw, position, seek, onEdit, onAs
         })}
       </div>
     </div>
-    <div className="document-status"><span>{deferredQuery ? `${rows.length} 个匹配片段` : `${segments.length.toLocaleString()} 个片段`}</span><span>{follow ? '滚动正文可暂停跟随' : onEdit ? '点击文字回听，修改自动保留版本' : '点击文字回听原音'}</span></div>
+    <div className="document-status"><span>{deferredQuery || person !== 'all' ? `${rows.length} 个匹配片段` : `${segments.length.toLocaleString()} 个片段`}</span><span>{follow ? '滚动正文可暂停跟随' : onEdit ? '点击文字回听，修改自动保留版本' : '点击文字回听原音'}</span></div>
   </>;
 }

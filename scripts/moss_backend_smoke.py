@@ -11,34 +11,12 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from asr_server.registry import MOSS_MODEL_ID, MODEL_SOURCES
+from scripts.qwen_asr_backend_smoke import require_cuda_torch, resolve_torch_dtype
 from scripts.validation_output import add_report_arguments, emit_report, safe_language, text_metrics, validate_report_output
 
 
 DEFAULT_MODEL, DEFAULT_REVISION = MODEL_SOURCES[MOSS_MODEL_ID]
 DEFAULT_AUDIO = "test-fixtures/audio/test_short.wav"
-
-
-def require_cuda_torch() -> Any:
-    torch = importlib.import_module("torch")
-    print("torch:", torch.__version__)
-    print("torch cuda:", torch.version.cuda)
-    print("cuda available:", torch.cuda.is_available())
-    if torch.version.cuda is None:
-        raise RuntimeError("当前环境是 CPU 版 torch，停止；请安装 PyTorch CUDA wheel 后重试")
-    if not torch.cuda.is_available():
-        raise RuntimeError("torch 看不到 CUDA，停止；请检查 WSL NVIDIA 驱动和 CUDA wheel")
-    print("device:", torch.cuda.get_device_name(0))
-    print("capability:", torch.cuda.get_device_capability(0))
-    return torch
-
-
-def resolve_torch_dtype(torch: Any, dtype: str) -> Any:
-    normalized = dtype.lower()
-    if normalized == "auto" or normalized in {"bfloat16", "bf16"}:
-        return torch.bfloat16
-    if normalized in {"float16", "fp16"}:
-        return torch.float16
-    raise ValueError("dtype must be auto, bfloat16/bf16, or float16/fp16")
 
 
 def package_version(name: str) -> str:

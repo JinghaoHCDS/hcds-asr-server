@@ -20,7 +20,7 @@
 
 ## 开发与维护
 
-- [测试指南](development/testing.md)：CPU／mock、GPU、发布检查及既有测试合并／替代证据。
+- [测试指南](development/testing.md)：CPU／mock、GPU 与发布检查入口。
 - [平台设计](development/platform-design.md)：资源、调度、I/O、注册与诊断的理由。
 - [音频与容量设计](development/audio-storage.md)：持久 MP3、操作 PCM、互斥账本和历史迁移背景。
 - [转录恢复设计](development/transcription-recovery.md)：有界策略、稀疏结果、fence 与自愈。
@@ -36,6 +36,7 @@
 
 原始验收日志、JSON、截图和一次性验证脚本已按维护决定从当前源码树删除，不另做私有副本。精选记录保留方法、指标、失败与限制，并标明其原版本；删除不清除 Git 历史，也不代表已收回外部副本。仓库只分发许可明确的合成样例，自有代码使用 [MIT](../LICENSE)，外部组件与音频生成器见[第三方归属及许可](../THIRD_PARTY_NOTICES.md)。
 
+- [长视频性能与 MOSS 恢复](validation/2026-11-05-media-moss-performance.md)。
 - [2026-10-28-repository-governance](validation/2026-10-28-repository-governance.md)
 - [2026-11-06-review-layout-deployment](validation/2026-11-06-review-layout-deployment.md)：回看双栏与工具面板前端更新已上线，未重启服务；局域网静态资源与运行版本核对通过。
 - [2026-11-05-video-dialogue-deployment](validation/2026-11-05-video-dialogue-deployment.md)：已授权上线 schema 6；短合成视频、真实 MOSS／Qwen 与正式 HTTP 检查通过，长三人面试质量仍待验证。
@@ -67,5 +68,3 @@
 当前规则只在对应 reference 与 AGENTS 维护，其他位置使用链接和必要摘要。指南更新随行为变更；设计说明保留取舍，不保留已完成派发清单。历史验收保留失败与限制，新增证据另建绑定版本摘要，不覆盖旧记录。
 
 移动／删除前检查源码、测试、CI、动态资源、部署和产品包。生成报告写入忽略的 `artifacts/` 或批准的私有位置；只有精选且获准公开的摘要进入 `validation/`。不创建持续增长的公开原始 archive。
-
-- [长视频性能与 MOSS 恢复](validation/2026-11-05-media-moss-performance.md)。

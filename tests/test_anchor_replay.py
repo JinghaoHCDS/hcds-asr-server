@@ -89,6 +89,38 @@ def test_anchor_replay_keeps_four_speakers_stable_when_local_labels_are_permuted
     assert summary["unresolved_segments"] == 0
 
 
+@pytest.mark.parametrize(("start", "kept"), [(16.98, True), (16.5, True), (8.58, False)])
+def test_body_starting_in_trailing_anchor_silence_is_preserved(tmp_path: Path, start: float, kept: bool) -> None:
+    source = tmp_path / "source.wav"
+    _write_wav(source, 200)
+    sequence = AnchorReplaySequence([
+        ChunkDescriptor(0, 0, 100, source),
+        ChunkDescriptor(1, 100, 200, source),
+    ])
+    sequence.accept(0, _result((1, 9, "S01", "甲"), (12, 20, "S02", "乙")))
+    audio = sequence.audio_for(1)
+    assert isinstance(audio, AudioComposition) and audio.prefix_duration == 17
+    assert isinstance(audio.parts[-2], AudioSilence) and audio.parts[-2].duration == 0.5
+    result = sequence.accept(1, _result(
+        (0, 8, "S02", "甲参考"), (8.5, 16.5, "S01", "乙参考"),
+        (start, 67.86, "S02", "跨块开头保留的完整正文。"), duration=117,
+    ))
+    if kept:
+        assert result.text == "跨块开头保留的完整正文。"
+        assert len(result.segments) == 1
+        segment = result.segments[0]
+        assert segment.start == 0 and segment.end == pytest.approx(50.86)
+        assert segment.speaker == "speaker-0001" and segment.speaker_resolution == "anchor"
+        assert segment.source_speaker == "chunk-0001:S02"
+        assert result.timestamps == [] and result.duration == 100
+        assert sequence.summary()["speaker_scope"] == "global"
+        assert sequence.summary()["conflicts"] == 0
+    else:
+        assert result.text == "" and result.segments == []
+        assert sequence.summary()["conflicts"] == 1
+        assert sequence.summary()["speaker_scope"] == "mixed"
+
+
 def test_anchor_replay_does_not_force_a_fifth_speaker_into_a_to_d_scope(tmp_path: Path) -> None:
     audio_path = tmp_path / "source.wav"
     _write_wav(audio_path, 100.0)
@@ -119,38 +151,6 @@ def test_anchor_replay_does_not_force_a_fifth_speaker_into_a_to_d_scope(tmp_path
     assert sequence.summary()["speaker_capacity_exceeded"] == 1
 
 
-def test_anchor_replay_does_not_merge_two_global_speakers_when_anchor_labels_conflict(tmp_path: Path) -> None:
-    audio_path = tmp_path / "source.wav"
-    _write_wav(audio_path, 40.0)
-    chunks = [
-        ChunkDescriptor(index=0, start=0.0, end=20.0, audio_path=audio_path),
-        ChunkDescriptor(index=1, start=20.0, end=40.0, audio_path=audio_path),
-    ]
-    sequence = AnchorReplaySequence(
-        chunks,
-        config=AnchorReplayConfig(anchor_seconds=4.0, min_anchor_seconds=2.0, silence_seconds=0.5),
-    )
-    sequence.accept(0, _result((0.0, 5.0, "S01", "甲"), (8.0, 13.0, "S02", "乙"), duration=20.0))
-    composed = sequence.audio_for(1)
-    assert isinstance(composed, AudioComposition)
-    prefix = composed.prefix_duration
-
-    result = sequence.accept(
-        1,
-        _result(
-            (0.0, 4.0, "S01", "甲锚"),
-            (4.5, 8.5, "S01", "乙锚冲突"),
-            (prefix + 1.0, prefix + 3.0, "S01", "不能安全归属"),
-            duration=prefix + 20.0,
-        ),
-    )
-
-    assert result.segments[0].speaker is None
-    assert sequence.summary()["status"] == "partial"
-    assert sequence.summary()["conflicts"] == 1
-    assert sequence.summary()["unresolved_segments"] == 1
-
-
 def test_anchor_replay_does_not_promote_a_short_intro_voice_to_global_identity(tmp_path: Path) -> None:
     audio_path = tmp_path / "source.wav"
     _write_wav(audio_path, 40.0)
@@ -178,6 +178,13 @@ def test_anchor_replay_does_not_promote_a_short_intro_voice_to_global_identity(t
     assert len([part for part in replay.parts if isinstance(part, AudioPath)]) == 3
     assert sequence.summary()["speaker_count"] == 2
     assert sequence.summary()["unresolved_segments"] == 2
+    prefix = replay.prefix_duration
+    second = sequence.accept(1, _result(
+        (0, 4, "S01", "甲参考"), (4.5, 8.5, "S02", "乙参考"),
+        (prefix - 0.02, prefix + 1.99, "INTRO", "短回应"), duration=prefix + 20,
+    ))
+    assert second.segments[0].speaker is None
+    assert sequence.summary()["speaker_count"] == 2
 
 
 def test_anchor_replay_reconnects_a_speaker_after_an_absent_chunk(tmp_path: Path) -> None:

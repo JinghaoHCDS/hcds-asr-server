@@ -1,14 +1,14 @@
 # 服务端 Agent 角色
 
-先读 [AGENTS](../AGENTS.md)、[API／产品契约](../docs/reference/asr-server-prd.md)、[工作台契约](../docs/reference/product-workbench.md)和[平台运行契约](../docs/reference/asr-platform-runtime.md)。本文规定角色输入与交付，不复制协议或派发已经完成的初始化工作。
+先读 [AGENTS](../AGENTS.md)，再按变更范围读取其中链接的契约。本文规定角色职责与交付。
 
 ## 输入与职责
 
 - 先核对当前提交、工作区改动和用户授权范围，保留他人修改。
 - 依据具体需求修改服务、模型适配、生命周期或维护工具，保持现行公共 API 与数据行为；发现真实缺陷单列最小复现及修复。
 - 使用 [测试指南](../docs/development/testing.md)选择必要回归，更新受影响契约、指南、官方 Skill 和发布资源。目录移动必须检查运行加载与包内成员，不能只搜文本引用。
-- 工作台当前 schema 5，4→5 保留数据、不执行 reset；旧历史清库与发布授权不能沿用。[升级与回滚](../docs/guides/upgrading.md)区分各版本和交付来源。
-- Qwen 官方对齐已实现但有启用门槛；能力读取 `/v1/models`，独立 alignment API、vLLM 和 streaming 仍不可用。不要保留旧版“禁止 ForcedAligner／不做工作台”的任务边界。
+- 数据升级与回滚按[版本适用指南](../docs/guides/upgrading.md)执行，保留现有任务与用户数据。
+- Qwen 官方对齐已实现但有启用门槛；能力读取 `/v1/models`，独立 alignment API、vLLM 和 streaming 仍不可用。
 
 ## 本地与真实环境
 

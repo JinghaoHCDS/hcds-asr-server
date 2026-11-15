@@ -77,25 +77,6 @@ async def test_review_drain_keeps_edit_alignment_pending(workbench: tuple[FastAP
     assert final['result']['alignment_status'] == 'pending', final['result']
 
 
-def test_review_due_retry_joins_after_existing_durable_submissions(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    from asr_server.workbench import store as store_module
-    from asr_server.workbench.store import WorkbenchStore
-    from tests.test_workbench_storage import insert_job
-    store = WorkbenchStore(tmp_path)
-    store.initialize()
-    try:
-        insert_job(store, {'id': 'retry', 'owner_id': 'alice', 'status': 'queued', 'created_at': '2000-01-01T00:00:00+00:00'}, 0)
-        attempt = store.begin_attempt('retry')
-        monkeypatch.setattr(store_module, 'now', lambda: '2000-01-01T00:00:01+00:00')
-        store.schedule_infrastructure_retry('retry', attempt['attempt_id'], attempt['generation'], {'code': 'worker_unavailable'}, delay_seconds=0)
-        insert_job(store, {'id': 'already_waiting', 'owner_id': 'alice', 'status': 'queued', 'created_at': '2000-01-01T00:00:02+00:00'}, 0)
-        monkeypatch.setattr(store_module, 'now', lambda: '2000-01-01T00:00:10+00:00')
-        store.claim_due_retry('retry', at='9999-01-01T00:00:00+00:00')
-        assert store.pending_jobs() == ['already_waiting', 'retry']
-    finally:
-        store.close()
-
-
 async def test_review_direct_repository_write_failure_closes_write_admission(workbench: tuple[FastAPI, WorkbenchService, AsyncClient], monkeypatch: pytest.MonkeyPatch) -> None:
     import sqlite3
     from contextlib import contextmanager

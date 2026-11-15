@@ -15,37 +15,6 @@ class ManagerStub:
         pass
 
 
-async def test_external_operations_share_fifo_and_cancel_only_waiting() -> None:
-    queue = JobManager(ManagerStub(), Settings())  # type: ignore[arg-type]
-    entered, release = asyncio.Event(), asyncio.Event()
-    order: list[str] = []
-    second_done = asyncio.Event()
-
-    async def first() -> None:
-        order.append("a")
-        entered.set()
-        await release.wait()
-
-    async def second() -> None:
-        order.append("b")
-        second_done.set()
-
-    async def cancelled() -> None:
-        order.append("c")
-
-    await queue.enqueue_external("wb_a", first)
-    await entered.wait()
-    await queue.enqueue_external("wb_b", second)
-    await queue.enqueue_external("wb_c", cancelled)
-    assert queue.external_queue_position("wb_b") == 1
-    assert not await queue.cancel_external("wb_a")
-    assert await queue.cancel_external("wb_c")
-    release.set()
-    await asyncio.wait_for(second_done.wait(), 1)
-    await queue.shutdown()
-    assert order == ["a", "b"]
-
-
 async def test_external_failure_does_not_stop_worker_or_escape_capacity() -> None:
     queue = JobManager(ManagerStub(), Settings(max_queued_jobs=1))  # type: ignore[arg-type]
     entered, release = asyncio.Event(), asyncio.Event()

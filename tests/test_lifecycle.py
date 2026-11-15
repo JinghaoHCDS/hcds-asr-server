@@ -186,30 +186,6 @@ async def test_explicit_load_waits_for_active_transcription() -> None:
     assert adapter.loads == [None]
 
 
-async def test_model_unloads_after_idle_timeout() -> None:
-    adapter = RecordingAdapter()
-    manager = ModelLifecycleManager(default_models(), lambda _model_id: adapter, idle_unload_seconds=0.01)
-
-    await manager.transcribe_chunks(
-        [b"audio"],
-        model_id="qwen3-asr-1.7b",
-        backend="transformers",
-        language="auto",
-        timestamps="none",
-        context="",
-        max_new_tokens=512,
-        batch_size=1,
-    )
-
-    assert manager.runtime_for("qwen3-asr-1.7b").status == "loaded"
-    await asyncio.sleep(0.05)
-
-    runtime = manager.runtime_for("qwen3-asr-1.7b")
-    assert runtime.status == "unloaded"
-    assert runtime.backend is None
-    assert adapter.unloads == 1
-
-
 async def test_shutdown_unloads_loaded_model() -> None:
     adapter = RecordingAdapter()
     manager = ModelLifecycleManager(default_models(), lambda _model_id: adapter, idle_unload_seconds=180)
@@ -291,6 +267,7 @@ async def test_new_transcription_resets_idle_unload_timer() -> None:
     await asyncio.sleep(0.05)
 
     assert manager.runtime_for("qwen3-asr-1.7b").status == "unloaded"
+    assert manager.runtime_for("qwen3-asr-1.7b").backend is None
     assert adapter.unloads == 1
 
 
