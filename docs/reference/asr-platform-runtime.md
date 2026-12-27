@@ -42,6 +42,8 @@ SQLite 使用 WAL；完整 repository 操作通过有界 executor 在线程内�
 
 `GET /api/jobs?view=summary&limit=50&before=<sequence>` 返回 `{jobs,next_cursor}`，不读取正文；limit 上限 100。`ids` 可限制活动任务轮询，保留 owner 条件。旧列表调用仍可用。详情返回 revision/ETag，`If-None-Match` 未变化时 `304`。前端只轮询活动任务，隐藏页降低频率，终态停止固定拉正文，编辑后主动失效刷新。管理员队列只含任务/模型/状态/时间/队列位置/chunk计数/错误码白名单。`/health` 返回缓存 GPU 快照及 `gpu_snapshot_at`，请求不触发 CUDA 查询。
 
+非 mock 网关启动后用短命子进程查询 CUDA 逻辑设备 0，每次结束后等待 30 秒再采样。首次可见、恢复可见或名称／总显存发生变化时，在子进程内用当前 Python 环境校验 PyTorch CUDA，稳定期只查驱动。单次查询限时 10 秒，失败、超时或设备不可见时清空可用状态，下轮重试。快照时间表示最近一轮结束时间。相同名称和容量无法区分同型号设备，替换运行环境后应重启服务。此快照只用于展示，调度准入看 `/readyz`，真实推理仍须通过模型 worker 校验。
+
 `POST /api/uploads/{id}/complete` 可选 `model`、`quality_profile`；不传时沿用可用 Qwen quality 默认。只展示和接受注册表声明的组合。基础第三引擎可只支持 legacy，不能接受对齐、字幕或 quality 请求；能力不足在解码前拒绝。更换模型/profile/引擎或规格不会复用旧幂等结果。新增引擎接口与 stub 见[接入模板](../development/adding-asr-engine.md)，stub 不进入生产模型列表。现有 Qwen batch 如实声明串行。声明 `segment_timestamps` 的模型可使用真实段级时间导出字幕，状态为 `segment_timed`，不等于 word/char `aligned`；历史 `unavailable` 结果在范围、来源和完整文字核对通过后同样可导出。chunk 窗口不得充当字幕时间。模型推理依据及选用范围见[模型实践对照](../development/asr-model-practices.md)。
 
 ## 配置与升级

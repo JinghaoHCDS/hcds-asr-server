@@ -4,7 +4,6 @@ import asyncio
 from datetime import datetime, timezone
 from uuid import uuid4
 import socket
-import importlib
 import os
 import threading
 import time
@@ -20,7 +19,7 @@ from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redi
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from asr_server import __version__
+from asr_server import __version__, gpu_health
 from asr_server.api.schemas import LoadRequest, UnloadRequest
 from asr_server.adapters.base import AsrAdapter
 from asr_server.audio.preprocess import probe_audio_duration_path_async
@@ -81,21 +80,6 @@ class EventLoopWatchdog:
             self.thread.join(timeout=1)
 
 
-def gpu_health() -> dict[str, object]:
-    try:
-        torch = importlib.import_module("torch")
-    except ModuleNotFoundError:
-        return {"available": False, "name": None, "vram_total_mb": None}
-    if getattr(torch.version, "cuda", None) is None or not torch.cuda.is_available():
-        return {"available": False, "name": None, "vram_total_mb": None}
-    properties = torch.cuda.get_device_properties(0)
-    return {
-        "available": True,
-        "name": torch.cuda.get_device_name(0),
-        "vram_total_mb": int(properties.total_memory / 1024 / 1024),
-    }
-
-
 def docs_description() -> str:
     try:
         return DOCS_DESCRIPTION_PATH.read_text(encoding="utf-8")
@@ -143,15 +127,20 @@ def create_app(settings: Settings | None = None, adapter_delay_seconds: float = 
             while True:
                 if app_settings.adapter != "mock":
                     try:
-                        lifespan_app.state.gpu_snapshot = await asyncio.to_thread(gpu_health)
+                        lifespan_app.state.gpu_snapshot = await gpu_health.sample(lifespan_app.state.gpu_snapshot)
                     except Exception as exc:
+                        lifespan_app.state.gpu_snapshot = gpu_health.unavailable()
                         emit("health.gpu_snapshot_failed", diagnostics=safe_exception(exc))
                 lifespan_app.state.gpu_snapshot_at = datetime.now(timezone.utc).isoformat()
                 await asyncio.sleep(30)
-        gpu_sampler = asyncio.create_task(sample_gpu())
         watchdog = EventLoopWatchdog(app_settings.gateway_watchdog_seconds)
         supervisor: asyncio.Task[None] | None = None
-        await job_manager.start()
+        try:
+            await job_manager.start()
+        except BaseException:
+            logging_runtime.close()
+            raise
+        gpu_sampler = asyncio.create_task(sample_gpu())
         try:
             if app_settings.workbench_enabled:
                 await lifespan_app.state.workbench.start()
@@ -178,22 +167,21 @@ def create_app(settings: Settings | None = None, adapter_delay_seconds: float = 
             yield
         finally:
             lifespan_app.state.started = False
-            watchdog.close()
-            if supervisor is not None:
-                supervisor.cancel()
-                await asyncio.gather(supervisor, return_exceptions=True)
-            if app_settings.workbench_enabled:
-                await lifespan_app.state.workbench.shutdown()
-            await job_manager.shutdown()
-            await manager.shutdown()
-            if app_settings.workbench_enabled:
-                lifespan_app.state.workbench.close()
             gpu_sampler.cancel()
+            await asyncio.gather(gpu_sampler, return_exceptions=True)
             try:
-                await gpu_sampler
-            except asyncio.CancelledError:
-                pass
-            logging_runtime.close()
+                watchdog.close()
+                if supervisor is not None:
+                    supervisor.cancel()
+                    await asyncio.gather(supervisor, return_exceptions=True)
+                if app_settings.workbench_enabled:
+                    await lifespan_app.state.workbench.shutdown()
+                await job_manager.shutdown()
+                await manager.shutdown()
+                if app_settings.workbench_enabled:
+                    lifespan_app.state.workbench.close()
+            finally:
+                logging_runtime.close()
 
     app = GatewayApp(
         title="HCDS ASR Server",
@@ -216,7 +204,7 @@ def create_app(settings: Settings | None = None, adapter_delay_seconds: float = 
         circuit_failure_limit=app_settings.worker_circuit_failure_limit,
         circuit_cooldown_seconds=app_settings.worker_circuit_cooldown_seconds,
     )
-    app.state.gpu_snapshot = {"available": False, "name": None, "vram_total_mb": None}
+    app.state.gpu_snapshot = gpu_health.unavailable()
     app.state.gpu_snapshot_at = None
     app.state.started = False
     app.state.settings = app_settings
