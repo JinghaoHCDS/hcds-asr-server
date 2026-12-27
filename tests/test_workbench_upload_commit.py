@@ -11,9 +11,11 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, ReadError, Request, Response
 
 from asr_server.config import Settings
+from asr_server.errors import AsrError
 from asr_server.main import create_app
 from asr_server.workbench import service as service_module
 from asr_server.workbench.service import WorkbenchService
+from asr_server.workbench.store import WorkbenchStore
 from tests.helpers import make_wav
 from tests.test_workbench import login
 
@@ -119,6 +121,40 @@ async def test_complete_serializes_with_another_request_for_the_same_upload(
     await assert_bound(client, service, upload_id, job_id)
     assert_job_sources(service, {job_id: AUDIO})
     assert_saved_bytes(service, len(AUDIO))
+
+
+@pytest.mark.parametrize("operation", ["create", "reuse"])
+@pytest.mark.parametrize(("upload_owner", "offset", "bound_job"), [
+    pytest.param("alice", 8, "original", id="already-bound"),
+    pytest.param("bob", 8, None, id="different-owner"),
+    pytest.param("alice", 7, None, id="incomplete"),
+])
+def test_store_rejects_invalid_upload_binding(
+    tmp_path: Path, operation: str, upload_owner: str, offset: int, bound_job: str | None,
+) -> None:
+    store = WorkbenchStore(tmp_path)
+    existing_jobs = {"original", "existing"}
+    try:
+        with store.connection() as db:
+            db.executemany("INSERT INTO jobs (id,owner_id,status,reserved_bytes,payload) VALUES (?,'alice','queued',0,'{}')",
+                           [(job_id,) for job_id in sorted(existing_jobs)])
+            db.execute("INSERT INTO uploads (id,owner_id,filename,size_bytes,offset,created_at,expires_at,job_id) "
+                       "VALUES ('upload',?,'sample.wav',8,?,'2026-01-01','2026-01-02',?)",
+                       (upload_owner, offset, bound_job))
+
+        with pytest.raises(AsrError, match="upload changed during submission") as error:
+            if operation == "create":
+                new_job = {"id": "new", "owner_id": "alice", "status": "queued"}
+                store.create_job_from_upload("upload", new_job, 8, key="new", fingerprint="sample")
+            else:
+                store.bind_upload_to_job("upload", "existing", owner_id="alice")
+
+        assert (error.value.status_code, error.value.code) == (409, "idempotency_conflict")
+        with store.connection() as db:
+            assert db.execute("SELECT job_id FROM uploads WHERE id='upload'").fetchone()[0] == bound_job
+            assert {row["id"] for row in db.execute("SELECT id FROM jobs")} == existing_jobs
+    finally:
+        store.close()
 
 
 async def test_glossary_change_during_probe_leaves_upload_available_for_retry(

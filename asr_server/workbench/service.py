@@ -625,7 +625,7 @@ class WorkbenchService:
                     if existing["fingerprint"] != submission_fingerprint:
                         raise AsrError(409, "idempotency_conflict", "idempotency key was used for different content or options")
                     def reuse() -> None:
-                        self.store.bind_upload_to_job(upload_id, existing["id"])
+                        self.store.bind_upload_to_job(upload_id, existing["id"], owner_id=owner)
                         source.unlink(missing_ok=True)
                         self.store.set_physical_usage(upload_id, owner, 0)
                     await self.store.run(reuse)

@@ -433,15 +433,20 @@ class WorkbenchStore:
                 "VALUES (?,?,?,?,?,?,?)",
                 (job["id"], job["owner_id"], job["status"], reserved_bytes, json.dumps(job, ensure_ascii=False), key, fingerprint),
             )
-            self._bind_upload(db, upload_id, job["id"])
+            self._bind_upload(db, upload_id, job["id"], owner_id=job["owner_id"])
 
-    def bind_upload_to_job(self, upload_id: str, job_id: str) -> None:
+    def bind_upload_to_job(self, upload_id: str, job_id: str, *, owner_id: str) -> None:
         with self.connection() as db:
-            self._bind_upload(db, upload_id, job_id)
+            self._bind_upload(db, upload_id, job_id, owner_id=owner_id)
 
     @staticmethod
-    def _bind_upload(db: sqlite3.Connection, upload_id: str, job_id: str) -> None:
-        db.execute("UPDATE uploads SET job_id=? WHERE id=?", (job_id, upload_id))
+    def _bind_upload(db: sqlite3.Connection, upload_id: str, job_id: str, *, owner_id: str) -> None:
+        changed = db.execute(
+            'UPDATE uploads SET job_id=? WHERE id=? AND owner_id=? AND job_id IS NULL AND "offset"=size_bytes',
+            (job_id, upload_id, owner_id),
+        )
+        if changed.rowcount != 1:
+            raise AsrError(409, "idempotency_conflict", "upload changed during submission")
 
     @staticmethod
     def _hydrate(db: sqlite3.Connection, job: dict[str, Any], revision: int) -> dict[str, Any]:
