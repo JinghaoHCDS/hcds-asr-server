@@ -1,4 +1,5 @@
-import { phaseName, videoProgressText, type Job } from './api';
+import type { Job } from './api';
+import { phaseName, videoProgressText } from './jobState';
 
 export default function VideoProgress({ job }: { job: Job }) {
   const progress = job.video_asset?.progress || { phase: job.video_asset?.state === 'queued' ? 'queued_video' : 'preparing_video', percent: undefined };

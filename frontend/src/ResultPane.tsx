@@ -1,6 +1,8 @@
 import VideoProgress from './VideoProgress';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, bytes, clock, date, errorNames, jobDetail, message, pendingSpeaker, phaseName, terminal, canRetry, retryFromStart, retryLabel, progressText, completeness, jobStatusLabel, showingVideoProgress, videoPending, type Issue, type Job, type ModelOption, type Segment } from './api';
+import { api, errorNames, jobDetail, message, pendingSpeaker, type Issue, type Job, type ModelOption, type Segment } from './api';
+import { bytes, clock, date } from './format';
+import { canRetry, completeness, jobStatusLabel, needsJobDetailRefresh, phaseName, progressText, retryFromStart, retryLabel, showingVideoProgress, terminal, videoPending } from './jobState';
 import { Icon } from './icons';
 import SpeakerTools from './SpeakerTools';
 import ReplaceTools from './ReplaceTools';
@@ -100,7 +102,7 @@ export default function ResultPane({ jobId, models, onBack, onChanged }: { jobId
   useEffect(() => {
     etag.current = { id: jobId }; observed.current = ''; setJob(null); setMediaMode('video'); setPosition(0); setJump(null); setAudioError(false); setLoading(true); void load();
   }, [jobId, load]);
-  const pending = !!job && (!terminal(job.status) || ['preparing', 'queued'].includes(job.video_asset?.state || '') || job.result?.alignment_status === 'pending');
+  const pending = !!job && needsJobDetailRefresh(job);
   useEffect(() => {
     if (!pending) return;
     let alive = true; let timer: number;

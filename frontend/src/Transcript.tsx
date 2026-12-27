@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useVirtualizer, type Virtualizer } from '@tanstack/react-virtual';
-import { clock, message, pendingSpeaker, speakerColor, type Speaker, type Issue, type Segment } from './api';
+import { message, pendingSpeaker, speakerColor, type Speaker, type Issue, type Segment } from './api';
+import { clock } from './format';
 import { Icon } from './icons';
 
 function blockSpeaker(segment: Segment) {
