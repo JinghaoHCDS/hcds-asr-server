@@ -72,7 +72,7 @@ git show eaf2b41 -- asr_server/main.py asr_server/jobs.py
 | 顺序 | 直接效果 | 二阶影响 → 三阶成本 | 验收及停止条件 |
 |---|---|---|---|
 | A1 容量展示 | 原样移出 StorageMeter，打破两个页面回引 App 的环 | 页面可单独测试 → 若各自再算容量，提示会逐渐不一致 | 构建并比较空、满、预留空间和窄屏下两页展示及可访问名称。计量逻辑不变 |
-| A2 工作台导出 | 一起移出 timestamp、valid_segment_timing 和 export_result，调整 router 与测试导入 | 不再读整个服务才能改字幕 → 拷贝校验逻辑会让导出与对齐状态分叉 | 用 test_review_regressions 和 test_workbench 比较指定版本、缺口和拒绝输出。保留外部已用入口 |
+| A2 工作台导出 | 一起移出 timestamp、valid_segment_timing 和 export_result，调整 router、service.py 中 prepare_result 对 valid_segment_timing 的引用及测试导入 | 不再读整个服务才能改字幕 → 拷贝校验逻辑会让导出与对齐状态分叉 | 用 test_review_regressions、test_workbench 和 test_resilience_workbench 比较指定版本、缺口和拒绝输出。保留外部已用入口 |
 | B1 上传提交 | 在旧入口后收拢身份校验、提交去重与文件登记，存储层暴露有条件的写操作 | 重试不建第二单 → 若拆断锁和事务，可能遗留媒体、占满磁盘、拖慢其他用户 | 先测两次同时提交、断网重发、越权、磁盘不足、取消与删除竞态。核对任务数、账本和孤儿文件 |
 | B2 旧内部路径 | 一次移除一个已证明无调用的内部助手。整段 bytes 分支放最后 | 减少双份规则 → 若外部仍依赖则升级失败，转录可能被迫改用不同切分 | 先复核导入、发布包及外部依赖。跑 API、jobs、音频前处理、切分与质量恢复；有外部用户则转 C |
 | B3 前端状态 | 分离展示判断与传输，保留列表和详情各自的刷新语义 | 减少新人需跟踪的状态 → 粗暴共用缓存可能让旧响应覆盖草稿或跨账号残留 | 用 51 个任务、慢响应、换账号、视频晚于转录和编辑对齐回写做浏览器验证。已存在的缺陷转 C |
