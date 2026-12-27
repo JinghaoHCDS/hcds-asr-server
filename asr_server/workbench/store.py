@@ -414,6 +414,36 @@ class WorkbenchStore:
             return self._hydrate(db, json.loads(row["payload"]), row["revision"])
 
     @staticmethod
+    def job_idempotency_key(db: sqlite3.Connection, job_id: str) -> str | None:
+        row = db.execute("SELECT idempotency_key FROM jobs WHERE id=?", (job_id,)).fetchone()
+        return cast(str | None, row[0])
+
+    @staticmethod
+    def find_job_by_idempotency_key(db: sqlite3.Connection, owner_id: str, key: str) -> sqlite3.Row | None:
+        row = db.execute("SELECT id,fingerprint FROM jobs WHERE owner_id=? AND idempotency_key=?",
+                         (owner_id, key)).fetchone()
+        return cast(sqlite3.Row | None, row)
+
+    def create_job_from_upload(self, upload_id: str, job: dict[str, Any], reserved_bytes: int, *,
+                               key: str, fingerprint: str) -> None:
+        """Create the job and bind the upload in one transaction."""
+        with self.connection() as db:
+            db.execute(
+                "INSERT INTO jobs (id,owner_id,status,reserved_bytes,payload,idempotency_key,fingerprint) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (job["id"], job["owner_id"], job["status"], reserved_bytes, json.dumps(job, ensure_ascii=False), key, fingerprint),
+            )
+            self._bind_upload(db, upload_id, job["id"])
+
+    def bind_upload_to_job(self, upload_id: str, job_id: str) -> None:
+        with self.connection() as db:
+            self._bind_upload(db, upload_id, job_id)
+
+    @staticmethod
+    def _bind_upload(db: sqlite3.Connection, upload_id: str, job_id: str) -> None:
+        db.execute("UPDATE uploads SET job_id=? WHERE id=?", (job_id, upload_id))
+
+    @staticmethod
     def _hydrate(db: sqlite3.Connection, job: dict[str, Any], revision: int) -> dict[str, Any]:
         result = job.get("result")
         if result and result.get("_version_ref"):

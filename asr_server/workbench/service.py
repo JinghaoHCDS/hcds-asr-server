@@ -561,38 +561,48 @@ class WorkbenchService:
                              "speech_detector": detector_identity()})
         return identity
 
+    async def _replay_submitted_upload(self, owner: str, upload_id: str, job_id: str,
+                                       parameters: dict[str, Any]) -> dict[str, Any]:
+        existing = await self.store.run(self.store.job, job_id, owner)
+        original = existing["request"]
+        options = {
+            "domain": original["glossary_snapshot"]["domain"], "hotwords": original["hotwords"] or "",
+            "language": original["language"], "model": original["model"],
+            "quality_profile": original.get("quality_profile", "legacy"),
+            "speaker_resolution": original.get("speaker_resolution", "off"),
+            "expected_speakers": existing.get("expected_speakers"),
+        }
+        requested = {
+            "domain": str(parameters.get("domain", "general")), "hotwords": str(parameters.get("hotwords", "")),
+            "language": str(parameters.get("language", "auto")), "model": parameters.get("model") or options["model"],
+            "quality_profile": parameters.get("quality_profile") or options["quality_profile"],
+            "speaker_resolution": parameters.get("speaker_resolution") or options["speaker_resolution"],
+            "expected_speakers": parameters.get("expected_speakers"),
+        }
+        saved_key = await self.transaction(lambda db: self.store.job_idempotency_key(db, existing["id"]))
+        if requested != options or (parameters.get("idempotency_key") or upload_id) != saved_key:
+            raise AsrError(409, "idempotency_conflict", "upload was submitted with different options or idempotency key")
+        return self.public_job(existing)
+
     async def complete_upload(self, owner: str, upload_id: str, parameters: dict[str, Any]) -> dict[str, Any]:
         self.assert_accepting()
         await self.store.run(self.upload, owner, upload_id)
         async with self.upload_lock(upload_id):
             upload = await self.store.run(self.upload, owner, upload_id)
             if upload["job_id"]:
-                existing = await self.store.run(self.store.job, upload["job_id"], owner)
-                original = existing["request"]
-                options = {"domain": original["glossary_snapshot"]["domain"], "hotwords": original["hotwords"] or "",
-                           "language": original["language"], "model": original["model"], "quality_profile": original.get("quality_profile", "legacy")}
-                requested = {"domain": str(parameters.get("domain", "general")), "hotwords": str(parameters.get("hotwords", "")),
-                             "language": str(parameters.get("language", "auto")), "model": parameters.get("model") or original["model"],
-                             "quality_profile": parameters.get("quality_profile") or original.get("quality_profile", "legacy")}
-                options.update(speaker_resolution=original.get("speaker_resolution", "off"), expected_speakers=existing.get("expected_speakers"))
-                requested.update(speaker_resolution=parameters.get("speaker_resolution") or original.get("speaker_resolution", "off"), expected_speakers=parameters.get("expected_speakers"))
-                saved_key = await self.transaction(lambda db: db.execute("SELECT idempotency_key FROM jobs WHERE id=?", (existing["id"],)).fetchone()[0])
-                if requested != options or (parameters.get("idempotency_key") or upload_id) != saved_key:
-                    raise AsrError(409, "idempotency_conflict", "upload was submitted with different options or idempotency key")
-                return self.public_job(existing)
+                return await self._replay_submitted_upload(owner, upload_id, upload["job_id"], parameters)
             if upload["offset"] != upload["size_bytes"]:
                 raise AsrError(409, "upload_incomplete", "upload has not finished", {"offset": upload["offset"]})
             request = await self.store.run(self.submission_request, parameters)
             definition = self.app.state.manager.runtime_for(request.model).definition
             identity = await self.store.run(self.execution_identity, request)
             # Only this upload is locked while reading its complete source.
-            digest = await self.store.run(sha256_file, self.upload_path(upload_id))
-            # Classify streams before queueing so pure audio never acquires a
-            # video owner. Video-specific failures are handled independently
-            # after submission and must not prevent audio transcription.
+            source = self.upload_path(upload_id)
+            digest = await self.store.run(sha256_file, source)
+            # Pure audio skips the video queue. A probe failure must not block transcription.
             video_state = "queued"
             try:
-                if await probe_video(self.upload_path(upload_id)) is None:
+                if await probe_video(source) is None:
                     video_state = "not_applicable"
             except AsrError:
                 pass
@@ -608,16 +618,15 @@ class WorkbenchService:
                 current_request = await self.store.run(self.submission_request, parameters)
                 if await self.store.run(self.execution_identity, current_request) != identity or asdict(current_request) != asdict(request):
                     raise AsrError(409, "version_conflict", "model or glossary changed during submission; retry")
-                fingerprint = hashlib.sha256(json.dumps({"source_sha256": digest, "model_identity": identity,
-                    "request": asdict(request), "expected_speakers": parameters.get("expected_speakers")}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-                existing = await self.transaction(lambda db: db.execute("SELECT id,fingerprint FROM jobs WHERE owner_id=? AND idempotency_key=?", (owner, key)).fetchone())
+                submission_fingerprint = fingerprint({"source_sha256": digest, "model_identity": identity,
+                    "request": asdict(request), "expected_speakers": parameters.get("expected_speakers")})
+                existing = await self.transaction(lambda db: self.store.find_job_by_idempotency_key(db, owner, key))
                 if existing:
-                    if existing["fingerprint"] != fingerprint:
+                    if existing["fingerprint"] != submission_fingerprint:
                         raise AsrError(409, "idempotency_conflict", "idempotency key was used for different content or options")
                     def reuse() -> None:
-                        with self.store.connection() as db:
-                            db.execute("UPDATE uploads SET job_id=? WHERE id=?", (existing["id"], upload_id))
-                        self.upload_path(upload_id).unlink(missing_ok=True)
+                        self.store.bind_upload_to_job(upload_id, existing["id"])
+                        source.unlink(missing_ok=True)
                         self.store.set_physical_usage(upload_id, owner, 0)
                     await self.store.run(reuse)
                     await self.sync_disk_reservations()
@@ -638,16 +647,14 @@ class WorkbenchService:
                 }
                 def commit() -> None:
                     root.mkdir(parents=True)
-                    (root / "source").hardlink_to(self.upload_path(upload_id))
+                    (root / "source").hardlink_to(source)
                     try:
-                        with self.store.connection() as db:
-                            db.execute("INSERT INTO jobs (id,owner_id,status,reserved_bytes,payload,idempotency_key,fingerprint) VALUES (?,?,?,?,?,?,?)", (
-                                job_id, owner, "queued", upload["size_bytes"], json.dumps(job, ensure_ascii=False), key, fingerprint))
-                            db.execute("UPDATE uploads SET job_id=? WHERE id=?", (job_id, upload_id))
+                        self.store.create_job_from_upload(upload_id, job, upload["size_bytes"],
+                                                          key=key, fingerprint=submission_fingerprint)
                     except BaseException:
                         shutil.rmtree(root, ignore_errors=True)
                         raise
-                    self.upload_path(upload_id).unlink(missing_ok=True)
+                    source.unlink(missing_ok=True)
                     self.store.set_physical_usage(upload_id, owner, 0)
                     self.store.set_physical_usage(job_id, owner, upload["size_bytes"])
                 await self.store.run(commit)
