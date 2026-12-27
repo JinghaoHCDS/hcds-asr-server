@@ -10,7 +10,7 @@
 |---|---|---|
 | 断点续传和提交 | `frontend/src/UploadPane.tsx` 的 transfer → `workbench/router.py` → `service.py` 的 complete_upload → `store.py` | 客户端记文件身份，服务端决定偏移与归属。超时重发不能建两份任务，无需读模型实现 |
 | 排队慢、模型不释放 | `scheduler.py` 的 _submit → `lifecycle.py` 的 _begin_request 和 _finish_request → `workers/transport.py` | 区分在排队、有活跃操作、显式预加载和驱动探测。先读[平台契约](../reference/asr-platform-runtime.md) |
-| 改字后字幕有误 | `frontend/src/ResultPane.tsx` → `workbench/service.py` 的 save_text_edit、align_edit、export_result → `store.py` | 分清草稿、已保存版本、对齐完成版本。保留旧版导出，不能用新文字拼旧时间 |
+| 改字后字幕有误 | `frontend/src/ResultPane.tsx` → `workbench/router.py` → `service.py` 的 save_text_edit、align_edit 或 `export.py` 的 export_result | 分清草稿、已保存版本、对齐完成版本。保留旧版导出，不能用新文字拼旧时间 |
 | 长音频切分、静音 | `transcription.py` 的 run_transcription_path → `audio/splitter.py` 或 `quality/pipeline.py` | 先读请求里的 quality_profile。兼容流程与质量检测使用场景不同 |
 | 客户端断点或连错地址 | `scripts/asr_client.py` 单文件、`scripts/batch_transcribe.py` 清单、`skills/hcds-lan-asr/scripts/asr_batch.py` 目录批次、`asr_mcp/server.py` 本地工具桥 | 先确认入口再跟地址来源。目录批次冻结请求，MCP 要检查本机文件范围。只改一种入口时无需重读其余实现 |
 
@@ -71,7 +71,7 @@ git show eaf2b41 -- asr_server/main.py asr_server/jobs.py
 | 顺序 | 直接效果 | 二阶影响 → 三阶成本 | 验收及停止条件 |
 |---|---|---|---|
 | A1 容量展示 | 上传与管理面板直接引用[共享容量组件](../../frontend/design.md#states-and-motion)，解除与 `App` 的循环依赖 | 两页共用展示规则 → 定位容量显示只需查看组件 | 构建并比较空、满、预留空间和窄屏下两页展示及可访问名称。计量逻辑不变 |
-| A2 工作台导出 | 一起移出 timestamp、valid_segment_timing 和 export_result，调整 router、service.py 中 prepare_result 对 valid_segment_timing 的引用及测试导入 | 不再读整个服务才能改字幕 → 拷贝校验逻辑会让导出与对齐状态分叉 | 用 test_review_regressions、test_workbench 和 test_resilience_workbench 比较指定版本、缺口和拒绝输出。保留外部已用入口 |
+| A2 工作台导出 | `workbench/export.py` 负责时间校验与导出格式化，`service.py` 保留原导入路径 | 结果准备与字幕导出共用段级时间校验 → 修改规则只需改一处 | 用 test_review_regressions、test_workbench 和 test_resilience_workbench 比较指定版本、缺口和拒绝输出 |
 | B1 上传提交 | 在旧入口后收拢身份校验、提交去重与文件登记，存储层暴露有条件的写操作 | 重试不建第二单 → 若拆断锁和事务，可能遗留媒体、占满磁盘、拖慢其他用户 | 先测两次同时提交、断网重发、越权、磁盘不足、取消与删除竞态。核对任务数、账本和孤儿文件 |
 | B2 旧内部路径 | 一次移除一个已证明无调用的内部助手。整段 bytes 分支放最后 | 减少双份规则 → 若外部仍依赖则升级失败，转录可能被迫改用不同切分 | 先复核导入、发布包及外部依赖。跑 API、jobs、音频前处理、切分与质量恢复；有外部用户则转 C |
 | B3 前端状态 | 分离展示判断与传输，保留列表和详情各自的刷新语义 | 减少新人需跟踪的状态 → 粗暴共用缓存可能让旧响应覆盖草稿或跨账号残留 | 用 51 个任务、慢响应、换账号、视频晚于转录和编辑对齐回写做浏览器验证。已存在的缺陷转 C |

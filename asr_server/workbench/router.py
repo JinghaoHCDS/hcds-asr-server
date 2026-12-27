@@ -13,8 +13,9 @@ from asr_server.config import Settings
 from asr_server.audio.video import VIDEO_PROFILE
 from asr_server.errors import AsrError
 from asr_server.observability import log_stats
+from asr_server.workbench.export import export_result
 from asr_server.workbench.security import COOKIE_NAME, LoginFailures, check_same_origin, password_executor, password_hash, verify_password
-from asr_server.workbench.service import CHUNK_SIZE, WorkbenchService, export_result
+from asr_server.workbench.service import CHUNK_SIZE, WorkbenchService
 
 
 class Login(BaseModel):

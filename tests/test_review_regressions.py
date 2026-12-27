@@ -13,7 +13,8 @@ from httpx import ASGITransport, AsyncClient
 from asr_server.config import Settings
 from asr_server.errors import AsrError
 from asr_server.main import create_app
-from asr_server.workbench.service import WorkbenchService, export_result
+from asr_server.workbench.export import export_result
+from asr_server.workbench.service import WorkbenchService
 from tests.helpers import make_wav
 
 
