@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { ApiError, api, bytes, message, type Capabilities, type Job, type StorageUsage, type Upload, type User } from './api';
 import { Icon } from './icons';
-import { StorageMeter } from './App';
+import { StorageMeter } from './StorageMeter';
 
 interface SavedUpload { id: string; filename: string; size: number; lastModified: number; hash: string }
 interface UploadRow { key: string; file: File; state: string; percent: number; error?: string; job?: Job }

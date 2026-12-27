@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, bytes, clock, message, phaseName, type StorageUsage, type Term, type User } from './api';
 import { Icon } from './icons';
-import { StorageMeter } from './App';
+import { StorageMeter } from './StorageMeter';
 
 interface AdminStatus {
   storage: StorageUsage; disk_free_bytes?: number; queue: { id: string; status: string; model?: string }[]; users_count: number; queue_has_more?: boolean;
