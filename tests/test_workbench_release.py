@@ -121,6 +121,7 @@ def test_bundle_blocks_references_to_excluded_review_pending_material(tmp_path: 
     assert not output.exists()
 
 
+@pytest.mark.usefixtures("isolated_git")
 def test_bundle_requires_explicit_source_members_but_accepts_generated_frontend(tmp_path: Path) -> None:
     root = source_fixture(tmp_path / "source")
     subprocess.run(["git", "init", "--quiet", str(root)], check=True)
