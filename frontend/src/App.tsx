@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { api, bytes, date, errorNames, message, phaseName, retryFromStart, retryLabel, canRetry, jobProgressText, jobStatusLabel, jobProgress, showingVideoProgress, videoPending, completeness, terminal, type Capabilities, type Job, type JobPage, type StorageUsage, type User } from './api';
+import { api, errorNames, message, type Capabilities, type Job, type JobPage, type StorageUsage, type User } from './api';
+import { bytes, date } from './format';
+import { canRetry, completeness, jobProgress, jobProgressText, jobStatusLabel, needsJobSummaryRefresh, phaseName, retryFromStart, retryLabel, showingVideoProgress, terminal, videoPending } from './jobState';
 import { Icon, type IconName } from './icons';
 import UploadPane from './UploadPane';
 import ResultPane from './ResultPane';
@@ -85,7 +87,7 @@ export default function App() {
     void refreshStorage();
     let timer: number;
     const poll = async () => {
-      const active = currentJobs.current.filter(task => !terminal(task.status) || videoPending(task) || task.alignment_status === 'pending').slice(0, 100);
+      const active = currentJobs.current.filter(needsJobSummaryRefresh).slice(0, 100);
       if (document.visibilityState === 'visible' && active.length && !polling.current) {
         polling.current = true;
         try {

@@ -21,6 +21,8 @@ npm --prefix frontend run build
 
 ## 检查范围
 
+从 Git 源码树的仓库根目录使用 Node.js 22.12 或更新版本运行 `node --experimental-strip-types --test frontend/tests/jobState.test.mjs`。前端任务状态单测覆盖进度、缺口、重试及列表和详情的刷新判断，无需安装 npm 依赖。
+
 `integration`、`gpu`、`performance`、`release` 是已登记的 pytest markers；默认套件包含全部本地行为测试，真实 HTTP smoke 另需显式设置 `ASR_BASE_URL`。标签用于选择场景，未通过 `addopts` 排除测试。
 
 独立 GPU 验收入口为 `scripts.platform_gpu_validation`（API／工作台／生命周期／安全恢复）、`scripts.platform_gpu_compare`（同源工作负载对照）和 `scripts.platform_prefetch_probe`（同序列预取开关）。在合格环境的独立目录执行，命令与历史证据见 [WSL 验收](../validation/2026-10-25-wsl-platform.md)。`test_forced_alignment_smoke.py` 的 `zh`／`auto` prefill 回归使用 mock，不要求 GPU 依赖。

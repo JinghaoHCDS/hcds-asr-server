@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { sha256 } from '@noble/hashes/sha2.js';
-import { ApiError, api, bytes, message, type Capabilities, type Job, type StorageUsage, type Upload, type User } from './api';
+import { ApiError, api, message, type Capabilities, type Job, type StorageUsage, type Upload, type User } from './api';
+import { bytes } from './format';
 import { Icon } from './icons';
 import { StorageMeter } from './StorageMeter';
 

@@ -9,7 +9,7 @@ The shared interface system for the existing ASR application. This is an applica
 - Brand: HCDS Brand DNA 1.3.0, sourced from the existing stylesheet and `../docs/reference/product-workbench.md`.
 - Keep the current navigation destinations, upload lifecycle, queue, transcript virtualizer and responsive transcript/tools switch.
 - Use compact functional headings, horizontal task rows and distinct processing, success, warning, error and neutral states.
-- Job status, audio readiness, transcript completeness and subtitle alignment remain independent.
+- Transcription status, audio and video readiness, transcript completeness and subtitle alignment remain independent.
 
 ## Tokens
 
@@ -35,6 +35,7 @@ The shared interface system for the existing ASR application. This is an applica
 - Present loading, actual empty responses, errors and returned content separately.
 - Upload and admin both use `src/StorageMeter.tsx` for quota totals, the breakdown and accessible meter labels.
 - Partial transcripts retain warning labels and existing subtitle restrictions.
+- `src/jobState.ts` defines task labels, progress, retry and refresh rules. Summary refresh reads the job's alignment status. Detail refresh reads the result's alignment status. `src/api.ts` handles requests and ETags, and `src/format.ts` provides shared size and time formatting.
 - Keep the transcript and secondary tools independently scrollable.
 - Working surfaces have no entrance reveal. Only transient editing/tool changes use a 120ms GSAP transition, disabled under reduced motion.
 

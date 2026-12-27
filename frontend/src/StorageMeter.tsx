@@ -1,4 +1,5 @@
-import { bytes, type StorageUsage } from './api';
+import type { StorageUsage } from './api';
+import { bytes } from './format';
 
 export function StorageMeter({ storage }: { storage: StorageUsage }) {
   const allocated = storage.allocated_bytes;

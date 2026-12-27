@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { api, bytes, clock, message, phaseName, type StorageUsage, type Term, type User } from './api';
+import { api, message, type StorageUsage, type Term, type User } from './api';
+import { bytes, clock } from './format';
+import { phaseName } from './jobState';
 import { Icon } from './icons';
 import { StorageMeter } from './StorageMeter';
 
