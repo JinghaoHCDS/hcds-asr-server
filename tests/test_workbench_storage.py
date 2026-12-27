@@ -2,8 +2,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
+from threading import Barrier
 from typing import Any, Iterator
 
 import pytest
@@ -63,6 +66,46 @@ def test_storage_categories_partition_materialized_files_and_unwritten_promises(
     assert store.storage_usage("alice") == completed
     monkeypatch.setattr(store, "connection", original)
     store.close()
+
+
+def test_concurrent_upload_accounting_does_not_double_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = WorkbenchStore(tmp_path)
+    store.initialize()
+    upload_id, owner_id, size = "upload", "alice", 32_044
+    writers = Barrier(2)
+
+    class ConcurrentConnection(sqlite3.Connection):
+        synchronized_read = False
+
+        def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+            cursor = super().execute(sql, parameters)
+            statement = " ".join(sql.upper().split())
+            if (not self.synchronized_read and not self.in_transaction
+                    and statement.startswith("SELECT ") and " FROM ASSETS " in statement):
+                # Let both unlocked reads observe the initial missing asset.
+                self.synchronized_read = True
+                writers.wait(timeout=5)
+            return cursor
+
+    def record_upload() -> None:
+        writers.wait(timeout=5)
+        store.set_physical_usage(upload_id, owner_id, size)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as executor:
+        patch.setattr(sqlite3, "connect", partial(sqlite3.connect, factory=ConcurrentConnection))
+        updates = [executor.submit(record_upload) for _ in range(2)]
+        for update in updates:
+            update.result()
+
+    with store.connection() as db:
+        assets = db.execute("SELECT physical_bytes FROM assets WHERE asset_id=?", (upload_id,)).fetchall()
+    used_after_record = store.storage_usage(owner_id)["used_bytes"]
+    store.set_physical_usage(upload_id, owner_id, 0)
+    used_after_delete = store.usage(owner_id)
+    store.close()
+
+    assert [row["physical_bytes"] for row in assets] == [size]
+    assert (used_after_record, used_after_delete) == (size, 0)
 
 
 def test_old_tasks_require_reset_and_offline_reset_preserves_complete_account_and_glossary(tmp_path: Path) -> None:

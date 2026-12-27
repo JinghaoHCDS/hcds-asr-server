@@ -750,6 +750,7 @@ class WorkbenchStore:
                            temporary_bytes: int = 0, text_file_bytes: int = 0) -> None:
         """Record materialized bytes once; categories partition the same bytes."""
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             self._set_physical_usage(db, asset_id, owner_id, physical_bytes, temporary_bytes, text_file_bytes)
 
     def glossary(self) -> dict[str, Any]:
