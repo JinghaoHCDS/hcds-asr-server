@@ -2,7 +2,7 @@
 
 ## PR 文档门禁回归
 
-修改[合入规则](contributing.md)或 CI 时先运行 `uv run --frozen pytest -q tests/test_authority_docs.py`。测试在独立 Git 仓库生成提交，验证跨模块覆盖、未提交改动、过期分支、改名、删除、空白及无关文档，不能用历史记录抵扣。用实际目标分支运行一次全 PR 检查，核对命中的说明是否真的涵盖行为和回退。测试用例及夹具改动在本页更新验证方法或覆盖边界。
+修改[合入规则](contributing.md)时运行 `uv run --frozen pytest -q tests/test_authority_docs.py tests/test_repository_policy.py tests/test_workbench_release.py`。覆盖正文净变化、跨域改名、入口预算、目标分支先行更新和临时 Git 仓库。创建或写入临时仓库的测试须在第一次 Git 操作前使用 `isolated_git` 夹具，验证上层仓库的索引及提交保持原样。补业务回归时在对应契约维护不变量，只有验证方法、覆盖边界变化或独立测试 PR 才需修订本页。
 
 ## 当前检查入口
 

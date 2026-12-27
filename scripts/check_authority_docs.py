@@ -18,11 +18,15 @@ TESTS = DEV + "testing.md"
 DEPLOY = GUIDE + "wsl-deployment.md"
 POLICY = DEV + "contributing.md"
 BATCH = GUIDE + "batch-workflow.md"
+# Only the always-read entry points have a hard budget. Topic guides are on demand.
+ENTRY_LIMIT = 8 * 1024
+ENTRIES = {"AGENTS.md", "docs/README.md", POLICY}
+TEST_PATHS = ("tests/", "test-fixtures/")
 # First matching path per file. A PR must cover every distinct requirement.
 RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     ((".github/", ".gitleaks.toml", ".gitignore", "scripts/check_authority_docs.py",
       "scripts/check_repository.py", "scripts/check_secrets.py"), (POLICY,)),
-    (("tests/", "test-fixtures/"), (TESTS,)),
+    (TEST_PATHS, (TESTS,)),
     (("frontend/",), ("frontend/design.md", PRODUCT)),
     (("asr_server/workbench/",), (PRODUCT,)),
     (("asr_server/auth.py",), (API,)),
@@ -31,7 +35,8 @@ RULES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
     (("asr_server/adapters/", "asr_server/engines.py", "asr_server/registry.py"),
      (DEV + "adding-asr-engine.md", DEV + "asr-model-practices.md", API)),
     (("asr_server/skill.py", "skills/"), ("skills/hcds-lan-asr/SKILL.md", BATCH, REF + "docs-endpoint-capabilities.md")),
-    (("asr_server/api/", "asr_server/main.py"), (API, PLATFORM, REF + "docs-endpoint-capabilities.md")),
+    (("asr_server/api/",), (API,)),
+    (("asr_server/main.py",), (API, PLATFORM, REF + "docs-endpoint-capabilities.md")),
     (("asr_server/",), (PLATFORM, API, DEV + "platform-design.md")),
     (("asr_mcp/",), (GUIDE + "mcp-bridge.md",)),
     (("scripts/asr_diagnostics.py",), (GUIDE + "asr-diagnostics.md",)),
@@ -59,13 +64,30 @@ def git(root: Path, *args: str) -> bytes:
     return subprocess.check_output(["git", *args], cwd=root, timeout=30)
 
 
-def body(root: Path, rev: str, doc: str) -> str:
-    entry = git(root, "ls-tree", "-z", rev, "--", doc)
+def body(root: Path, rev: str, doc: str, *, enforce_limit: bool = False) -> str | None:
+    # Literal paths also work for names containing Git pathspec metacharacters.
+    entry = git(root, "--literal-pathspecs", "ls-tree", "-z", rev, "--", doc)
     if not entry.startswith((b"100644 blob ", b"100755 blob ")):
-        raise ValueError(f"{doc} 必须是存在的普通文件")
-    text = git(root, "show", f"{rev}:{doc}").decode("utf-8")
-    text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    return "".join(text.split())
+        return None
+    raw = git(root, "cat-file", "blob", f"{rev}:{doc}")
+    if enforce_limit and doc in ENTRIES and len(raw) > ENTRY_LIMIT:
+        raise ValueError(f"{doc} 超过 {ENTRY_LIMIT} 字节。请精简入口，细节移入已有专题并链接。")
+    text = re.sub(r"<!--.*?-->", "", raw.decode("utf-8"), flags=re.DOTALL)
+    return "".join(char for char in text if char.isalnum())
+
+
+def edited_docs(root: Path, start: str, tip: str, paths: set[str]) -> set[str]:
+    protected = ENTRIES | {doc for _, choices in RULES for doc in choices}
+    updated = set()
+    for doc in sorted(path for path in paths if path.endswith(".md")):
+        content = body(root, tip, doc, enforce_limit=True)
+        if not content:
+            if doc in protected:
+                raise ValueError(f"{doc} 必须保留非空的普通文档正文")
+            continue
+        if content != body(root, start, doc):
+            updated.add(doc)
+    return updated
 
 
 def check(root: Path, base: str, head: str) -> list[str]:
@@ -77,16 +99,13 @@ def check(root: Path, base: str, head: str) -> list[str]:
     paths = {p.decode() for p in raw.split(b"\0") if p}
     required: dict[tuple[str, ...], list[str]] = {}
     for path in sorted(paths):
-        choices = documents(path)
-        if choices:
+        if not path.startswith(TEST_PATHS) and (choices := documents(path)):
             required.setdefault(choices, []).append(path)
-    updated = set()
-    for doc in sorted({doc for _, choices in RULES for doc in choices} & paths):
-        content = body(root, tip, doc)
-        if not content:
-            raise ValueError(f"{doc} 的正文为空")
-        if not git(root, "ls-tree", "-z", start, "--", doc) or content != body(root, start, doc):
-            updated.add(doc)
+    # Regression coverage travels with the feature contract. Standalone test
+    # changes still need a maintained description of the verification boundary.
+    if not required and (tests := sorted(p for p in paths if p.startswith(TEST_PATHS) and documents(p))):
+        required[(TESTS,)] = tests
+    updated = edited_docs(root, start, tip, paths)
     missing = []
     for choices, changed in required.items():
         matches = sorted(set(choices) & updated)
@@ -96,7 +115,10 @@ def check(root: Path, base: str, head: str) -> list[str]:
         else:
             missing.append(f"{summary} → 请同步更新以下至少一份文档 {' 或 '.join(choices)}")
     if not required:
-        print("本次没有需要同步说明的代码或配置变更。")
+        if not updated:
+            missing.append("每个 PR 至少更新一份 Markdown 正文。空白、注释或仅标点不计。")
+        else:
+            print(f"已更新 {len(updated)} 份文档。")
     return missing
 
 
@@ -108,7 +130,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.list:
         for patterns, docs in RULES:
-            print(", ".join(patterns), "→", " 或 ".join(docs))
+            note = "（仅测试或夹具单独变更时）" if patterns == TEST_PATHS else ""
+            print(", ".join(patterns), "→", " 或 ".join(docs), note)
         return 0
     if not args.base:
         parser.error("需要 --base 或 --list")

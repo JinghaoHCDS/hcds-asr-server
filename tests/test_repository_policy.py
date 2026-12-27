@@ -36,6 +36,7 @@ def refresh_manifest(root: Path) -> None:
     write(root, "manifest.json", json.dumps({"format_version": 1, "kind": "source_release", "files": members}))
 
 
+@pytest.mark.usefixtures("isolated_git")
 def test_git_inventory_includes_new_sources_and_rejects_tracked_ignored_files(tmp_path: Path) -> None:
     git(tmp_path, "-c", "init.templateDir=", "init", "--quiet")
     write(tmp_path, ".gitignore", "data/\n")

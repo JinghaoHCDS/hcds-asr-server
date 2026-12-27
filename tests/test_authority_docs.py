@@ -28,13 +28,15 @@ SERVICE = "asr_server/workbench/service.py"
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    git(tmp_path, "init", "-q")
-    commit(tmp_path, {SERVICE: "old", PRODUCT: "原有约定\n", "frontend/design.md": "Design"})
-    return tmp_path
+def repo(tmp_path: Path, isolated_git: None) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q")
+    commit(root, {SERVICE: "old", PRODUCT: "原有约定\n", "frontend/design.md": "Design"})
+    return root
 
 
-def test_rules_cover_existing_sources_and_point_at_current_manuals() -> None:
+def test_rules_cover_existing_sources_and_point_at_current_manuals(isolated_git: None) -> None:
     # Exported packages need no Git history for this inventory.
     for _, choices in RULES:
         for doc in choices:
@@ -101,3 +103,67 @@ def test_workbench_auth_cannot_be_covered_by_audio_changes(repo: Path) -> None:
     tip = commit(repo, {security: "login", "docs/development/audio-storage.md": "audio"})
     assert PRODUCT in check(repo, tip + "^", tip)[0]
     assert not check(repo, tip + "^", commit(repo, {PRODUCT: "登录限制"}))
+
+
+def test_fixture_does_not_write_parent_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+) -> None:
+    # Use a disposable parent, even when exercising the old, unsafe implementation.
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    outer = tmp_path / "outer"
+    outer.mkdir()
+    git(outer, "init", "-q")
+    commit(outer, {"pending": "original"})
+    (outer / "pending").write_text("staged")
+    git(outer, "add", "pending")
+    index = outer / ".git" / "index"
+    before = index.read_bytes()
+    monkeypatch.setenv("GIT_INDEX_FILE", str(index))
+    monkeypatch.setenv("GIT_WORK_TREE", str(outer))
+    monkeypatch.setenv("GIT_DIR", str(outer / ".git"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "user.name")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "outer")
+    inner = request.getfixturevalue("repo")
+    assert Path(git(inner, "rev-parse", "--show-toplevel").decode().strip()).resolve() == inner.resolve()
+    assert index.read_bytes() == before
+    assert git(outer, "log", "--oneline").count(b"\n") == 1
+    assert "GIT_CONFIG_COUNT" not in os.environ
+
+
+def test_punctuation_and_cosmetic_edits_do_not_count(repo: Path) -> None:
+    tip = commit(repo, {SERVICE: "new", PRODUCT: "**原有约定**。\n"})
+    assert check(repo, tip + "^", tip)
+
+
+def test_companion_tests_share_product_manual_but_test_only_needs_guide(repo: Path) -> None:
+    test = "tests/test_example.py"
+    tip = commit(repo, {SERVICE: "new", PRODUCT: "新的上传约定", test: "coverage"})
+    assert not check(repo, tip + "^", tip)
+    assert check(repo, tip, commit(repo, {test: "more coverage"}))
+
+
+def test_every_pr_needs_a_real_document_edit(repo: Path) -> None:
+    tip = commit(repo, {"assets/readme/new.svg": "image"})
+    assert check(repo, tip + "^", tip)
+    assert not check(repo, tip + "^", commit(repo, {"README.md": "说明图新增了上传阶段"}))
+    assert check(repo, "HEAD^", commit(repo, {"README.md": "说明图新增了上传阶段。"}))
+
+
+def test_entry_budget_is_enforced_on_committed_bytes(repo: Path) -> None:
+    with pytest.raises(ValueError, match="AGENTS.md"):
+        check(repo, "HEAD^", commit(repo, {"AGENTS.md": "规则" * 2000}))
+
+
+def test_same_document_change_on_base_is_not_new_evidence(repo: Path) -> None:
+    base = commit(repo, {PRODUCT: "已在主干的说明"})
+    git(repo, "checkout", "-q", "--detach", "HEAD^")
+    tip = commit(repo, {SERVICE: "new", PRODUCT: "已在主干的说明"})
+    git(repo, "checkout", "-q", "--detach", base)
+    git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+        "merge", "-q", "--no-edit", tip)
+    assert check(repo, base, "HEAD")
