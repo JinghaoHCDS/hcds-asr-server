@@ -29,6 +29,7 @@
 - 本次显式设为 `attn_implementation="sdpa"`。官方建议 SDPA 或 FlashAttention，避免长音频 eager attention 的二次方内存增长；固定模型代码已声明 SDPA 支持。加载不静默降级 eager，也不新增 GPU 依赖。
 - 保留按输入时长计算生成预算、Anchor Replay 自动预算下限 24000、显式值优先及 65536 上限。官方短样例的 2048 不能当作长播客通用预算。
 - `[start][speaker]text[end]` 是段级时间。本次字幕直接使用经过范围、顺序、完整文字检查的段级时间，标记 `segment_timed`，不声称逐字对齐。旧结果也可由模型能力授权后导出。
+- MOSS worker 用分段时间和能量活动区间检查覆盖。已有分段结束时间时，尾部缺口超过容差或有候选活动区间与所有分段均无交集，会触发 `422 incomplete_transcript`。无候选活动区间时，以音频末尾计算尾部缺口。
 - 官方新版描述更长输入及其他服务后端；当前部署仍保留已验收的 1801 秒 native 门槛和后续切分/Anchor Replay，不据上游宣传扩大本机能力。
 
 代码：`adapters/moss.py`、`execution.py`、`diarization/anchor_replay.py`、`workbench/service.py`；测试：`test_moss_adapter.py`、`test_execution_policy.py`、`test_review_regressions.py`。

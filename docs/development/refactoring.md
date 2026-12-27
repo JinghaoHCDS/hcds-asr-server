@@ -59,9 +59,9 @@ git show eaf2b41 -- asr_server/main.py asr_server/jobs.py
 ## 去留清单
 
 - **可优先清理，仍需测试。** 单文件 CLI 的时间戳中转变量只有一次赋值。先锁定调用参数。
-- **仓内无调用，外部依赖待核。** `transcription.py` 的 run_transcription(bytes) 在基准版第 199–357 行。HTTP、异步、工作台和评测分别在 main.py、jobs.py、workbench/service.py、scripts/evaluate_quality.py 使用 run_transcription_path。另有 preprocess.py 的同步 probe_audio_duration_seconds 和仅由其调用的 probe_audio_duration_path，以及 `0270bba` 引入的 NormalizedAudioAsset.relocated。逐个核对公开导出、外部脚本和动态调用。不能确认时保留兼容入口并标明所有者。移除后比较输出与资源峰值，不能声称删除无调用代码就降低了运行内存。
+- **仓内无调用，外部依赖待核。** `transcription.py` 的 run_transcription(bytes) 在基准版第 199–357 行。HTTP、异步、工作台和评测分别在 main.py、jobs.py、workbench/service.py、scripts/evaluate_quality.py 使用 run_transcription_path。另有 preprocess.py 的同步 probe_audio_duration_seconds 和仅由其调用的 probe_audio_duration_path。逐个核对公开导出、外部脚本和动态调用。不能确认时保留兼容入口并标明所有者。移除后比较输出与资源峰值，不能声称删除无调用代码就降低了运行内存。
 - **需要先修证据。** 路径版切分对指定 Silero 有回退警告。仅打桩旧 bytes 分支无法证明路径版真正调用过该分支。先锁定路径版警告、边界和静音结果，再迁移有价值的测试。保留适配器的 bytes 合约、质量 VAD 和现有安装参数，除非另有兼容决策。
-- **保留。** 默认 legacy 流程、历史列表、旧 Skill 链接、恢复账本、旧 schema 迁移与删除触发器、权限检查、显存回收和媒体锁仍有真实责任。无新增写入不等于旧数据不存在。离线诊断函数也可能是文档约定入口。
+- **保留。** 默认 legacy 流程、历史列表、旧 Skill 链接、恢复账本、旧 schema 迁移与删除触发器、权限检查、显存回收和媒体锁仍有真实责任。无新增写入不等于旧数据不存在。离线诊断函数也可能是文档约定入口。`0270bba` 引入的公开方法 `NormalizedAudioAsset.relocated` 由 `asr_server/audio/assets.py` 维护，保留供可能的仓外调用使用。
 - **另开行为变更。** 检查单文件 CLI 收到 HTTP 202 后可能再次提交的问题，先用模拟响应证明只创建一单的目标。修正工作台冒烟夹具时分别测不可重试、可重试、从头重试。手动预加载是否常驻、是否调整访问权限或任务保留期都需单独决定。
 
 ## 拆成独立、可撤回的 PR
@@ -73,7 +73,7 @@ git show eaf2b41 -- asr_server/main.py asr_server/jobs.py
 | A1 容量展示 | 上传与管理面板直接引用[共享容量组件](../../frontend/design.md#states-and-motion)，解除与 `App` 的循环依赖 | 两页共用展示规则 → 定位容量显示只需查看组件 | 构建并比较空、满、预留空间和窄屏下两页展示及可访问名称。计量逻辑不变 |
 | A2 工作台导出 | `workbench/export.py` 负责时间校验与导出格式化，`service.py` 保留原导入路径 | 结果准备与字幕导出共用段级时间校验 → 修改规则只需改一处 | 用 test_review_regressions、test_workbench 和 test_resilience_workbench 比较指定版本、缺口和拒绝输出 |
 | B1 上传提交 | `service.py` 在单上传锁下处理重发或读取媒体，读取后在工作台锁下复核提交。`store.py` 按账号查键，只绑定归属该账号、已传完且尚未绑定任务的上传，新建任务与绑定在同一事务提交 | 持久绑定后清理上传并结算配额，两把锁释放后为新任务补队列 | 验证并发提交、断网重发、越权、磁盘不足、写库失败及取消与删除竞态。核对任务数、账本和孤儿文件 |
-| B2 旧内部路径 | 一次移除一个已证明无调用的内部助手。整段 bytes 分支放最后 | 减少双份规则 → 若外部仍依赖则升级失败，转录可能被迫改用不同切分 | 先复核导入、发布包及外部依赖。跑 API、jobs、音频前处理、切分与质量恢复；有外部用户则转 C |
+| B2 MOSS 覆盖校验 | MOSS worker 与测试直接使用 `_validate_speech_coverage` | 从推理的后处理即可定位覆盖校验 | 核对旧转发的静态和动态引用。用 `test_moss_adapter.py` 比较尾部容差、空覆盖和未覆盖活动的错误明细 |
 | B3 前端状态 | 分离展示判断与传输，保留列表和详情各自的刷新语义 | 减少新人需跟踪的状态 → 粗暴共用缓存可能让旧响应覆盖草稿或跨账号残留 | 用 51 个任务、慢响应、换账号、视频晚于转录和编辑对齐回写做浏览器验证。已存在的缺陷转 C |
 | C 独立决策 | 冒烟夹具、CLI 重交、列表刷新及预加载策略分别开单 | 客户端可能需要迁移 → 改默认值会影响长期显存、重复提交和等待时间 | 先用失败样例证明问题，再分别写出旧行为、目标、回退及用户影响。不能顺带修改数据格式 |
 

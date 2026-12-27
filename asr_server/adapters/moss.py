@@ -559,14 +559,6 @@ class _MossWorkerBackend:
         value = result.get(key) if isinstance(result, dict) else getattr(result, key, None)
         return value if isinstance(value, int) else None
 
-    def _validate_tail_coverage(self, *, duration: float, coverage_end: float | None) -> None:
-        self._validate_speech_coverage(
-            duration=duration,
-            coverage_end=coverage_end,
-            segments=[],
-            speech_intervals=[],
-        )
-
     def _validate_speech_coverage(
         self,
         *,
