@@ -340,18 +340,86 @@ def test_moss_context_limit_failure_is_reported_explicitly() -> None:
     assert error.details["phase"] == "inference"
 
 
-def test_moss_large_tail_gap_is_rejected_as_incomplete() -> None:
+@pytest.mark.parametrize(
+    ("coverage_end", "uncovered_tail"),
+    [(3_044.37, 555.63), (3_527.999, 72.001)],
+)
+def test_moss_tail_gap_over_allowed_limit_is_rejected_as_incomplete(
+    coverage_end: float,
+    uncovered_tail: float,
+) -> None:
     backend = _MossWorkerBackend("moss-transcribe-diarize-0.9b")
 
     with pytest.raises(AsrError) as exc_info:
-        backend._validate_tail_coverage(duration=3_600.0, coverage_end=3_044.37)
+        backend._validate_speech_coverage(
+            duration=3_600.0,
+            coverage_end=coverage_end,
+            segments=[],
+            speech_intervals=[],
+        )
 
     assert exc_info.value.status_code == 422
     assert exc_info.value.code == "incomplete_transcript"
-    assert exc_info.value.details["uncovered_tail_seconds"] == pytest.approx(555.63)
+    assert exc_info.value.details["uncovered_tail_seconds"] == pytest.approx(uncovered_tail)
 
 
 def test_moss_small_trailing_silence_does_not_trigger_incomplete_error() -> None:
     backend = _MossWorkerBackend("moss-transcribe-diarize-0.9b")
 
-    backend._validate_tail_coverage(duration=1_800.0, coverage_end=1_760.0)
+    backend._validate_speech_coverage(
+        duration=1_800.0,
+        coverage_end=1_760.0,
+        segments=[],
+        speech_intervals=[],
+    )
+
+
+@pytest.mark.parametrize(
+    ("speech_intervals", "expected"),
+    [([], (None, 0)), ([(10.0, 20.0), (30.0, 40.0)], (40.0, 2))],
+)
+def test_moss_missing_segment_coverage_reports_candidate_activity(
+    speech_intervals: list[tuple[float, float]],
+    expected: tuple[float | None, int],
+) -> None:
+    backend = _MossWorkerBackend(MOSS_MODEL_ID)
+
+    assert backend._validate_speech_coverage(
+        duration=120.0,
+        coverage_end=None,
+        segments=[],
+        speech_intervals=speech_intervals,
+    ) == expected
+
+
+@pytest.mark.parametrize(
+    ("duration", "coverage_end"),
+    [(1_800.0, 1_740.0), (3_600.0, 3_528.0)],
+)
+def test_moss_tail_gap_at_allowed_limit_is_accepted(duration: float, coverage_end: float) -> None:
+    backend = _MossWorkerBackend(MOSS_MODEL_ID)
+
+    assert backend._validate_speech_coverage(
+        duration=duration,
+        coverage_end=coverage_end,
+        segments=[TranscriptionSegment(start=0.0, end=coverage_end, text="hello")],
+        speech_intervals=[],
+    ) == (duration, 0)
+
+
+def test_moss_uncovered_activity_is_rejected_even_within_allowed_tail() -> None:
+    backend = _MossWorkerBackend(MOSS_MODEL_ID)
+
+    with pytest.raises(AsrError) as exc_info:
+        backend._validate_speech_coverage(
+            duration=120.0,
+            coverage_end=30.0,
+            segments=[TranscriptionSegment(start=0.0, end=30.0, text="hello")],
+            speech_intervals=[(1.0, 10.0), (30.0, 45.0)],
+        )
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.code == "incomplete_transcript"
+    assert exc_info.value.details["uncovered_tail_seconds"] == 15.0
+    assert exc_info.value.details["uncovered_speech_interval_count"] == 1
+    assert exc_info.value.details["uncovered_speech_intervals"] == [{"start": 30.0, "end": 45.0}]
