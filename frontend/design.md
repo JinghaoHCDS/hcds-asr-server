@@ -33,6 +33,7 @@ The shared interface system for the existing ASR application. This is an applica
 ## States and motion
 
 - Present loading, actual empty responses, errors and returned content separately.
+- Upload and admin both use `src/StorageMeter.tsx` for quota totals, the breakdown and accessible meter labels.
 - Partial transcripts retain warning labels and existing subtitle restrictions.
 - Keep the transcript and secondary tools independently scrollable.
 - Working surfaces have no entrance reveal. Only transient editing/tool changes use a 120ms GSAP transition, disabled under reduced motion.
