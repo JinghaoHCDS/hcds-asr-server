@@ -1,5 +1,12 @@
 # 代理开发指南
 
+## oil-dev 开发约定
+
+- 按[开发与合入约定](docs/development/contributing.md)选用 OIL Skills。先查历史与关键 PR、最小阅读路线及二阶、三阶影响，再改动。结构演进按[重构设计](docs/development/refactoring.md)分包。
+- [快测] 先跑改动对应的局部 pytest 或前端类型检查。文档映射见 `python3 -m scripts.check_authority_docs --list`。
+- [合并门禁] 同 PR 更新对应权威正文。提交后执行 `python3 -m scripts.check_authority_docs --base origin/main` 和下方验证，按变化范围独立审查，走 PR。
+- [高风险目录] 持久化、身份、模型调度、恢复、发布、CI 和权限规则。修改必须明确兼容、失败和回退证据。禁止把生产数据或本机凭据带进仓库。
+
 ## 当前入口
 
 - 修改行为前按影响范围读取契约：公共 API 与模型能力见 [API／产品契约](docs/reference/asr-server-prd.md)，网页与持久任务见[工作台契约](docs/reference/product-workbench.md)，调度、媒体资源与生命周期见[平台运行契约](docs/reference/asr-platform-runtime.md)。跨层变更核对相关契约；其他文档见[索引](docs/README.md)。

@@ -20,6 +20,9 @@
 
 ## 开发与维护
 
+- [开发与合入约定](development/contributing.md)说明 OIL 流程和 PR 权威文档检查。
+- [架构演进与重构设计](development/refactoring.md)提供接手路线、兼容依据和可独立验收的拆分顺序。
+
 - [测试指南](development/testing.md)：CPU／mock、GPU 与发布检查入口。
 - [平台设计](development/platform-design.md)：资源、调度、I/O、注册与诊断的理由。
 - [音频与容量设计](development/audio-storage.md)：持久 MP3、操作 PCM、互斥账本和历史迁移背景。
